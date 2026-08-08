@@ -6,6 +6,7 @@ from typing import Optional
 from fastmcp import FastMCP
 from app.metrics import compute_ltv, compute_dti, compute_risk_score, assign_tier
 from app.rag import retrieve_policy as rag_retrieve_policy
+from app.db import get_portfolio
 
 # Initialize the FastMCP server
 mcp = FastMCP("CreditMemoAssistant")
@@ -98,3 +99,15 @@ def get_bank_summary(application_id: str) -> str:
     Thin wrapper over data/documents/{application_id}/bank_summary.json.
     """
     return _read_document(application_id, "bank_summary.json")
+
+@mcp.tool()
+def load_portfolio() -> str:
+    """
+    Get the current scored loan portfolio (Phase 11.1 evidence).
+    Thin wrapper over the `portfolio` table (app/db.py): every application
+    with complete underwriting data, scored deterministically via
+    app/metrics.py -- application_id, ltv, dti, risk_score, tier,
+    current_status. This is the "current book" Phase 11 Part B re-scores
+    under changed policy thresholds.
+    """
+    return json.dumps(get_portfolio())

@@ -42,6 +42,21 @@ CREATE TABLE IF NOT EXISTS memos (
 )
 """
 
+# Phase 11.1 (PHASE11_POLICY_IMPACT.md, Part A): the "current book" -- scored
+# HMDA applications persisted so a policy change can later be re-run against
+# them. Deterministic figures only (ltv/dti/risk_score/tier come straight out
+# of app/metrics.py); nothing here is LLM-generated.
+PORTFOLIO_SCHEMA = """
+CREATE TABLE IF NOT EXISTS portfolio (
+    application_id TEXT PRIMARY KEY,
+    ltv REAL,
+    dti REAL,
+    risk_score REAL,
+    tier TEXT,
+    current_status TEXT
+)
+"""
+
 
 @contextmanager
 def _connect():
@@ -65,6 +80,7 @@ _NEW_COLUMNS = [
 def init_db() -> None:
     with _connect() as conn:
         conn.execute(SCHEMA)
+        conn.execute(PORTFOLIO_SCHEMA)
         # Migrate DBs created before Phase 10.3 added these columns.
         existing = {row["name"] for row in conn.execute("PRAGMA table_info(memos)")}
         for name, coltype in _NEW_COLUMNS:
@@ -126,3 +142,26 @@ def _row_to_dict(row: sqlite3.Row) -> Dict[str, Any]:
         json.loads(d["discrepancies"]) if d.get("discrepancies") else []
     )
     return d
+
+
+def save_portfolio_entries(entries: List[Dict[str, Any]]) -> None:
+    """Bulk upsert scored loans into the portfolio (Phase 11.1)."""
+    with _connect() as conn:
+        conn.executemany(
+            """
+            INSERT OR REPLACE INTO portfolio (
+                application_id, ltv, dti, risk_score, tier, current_status
+            ) VALUES (
+                :application_id, :ltv, :dti, :risk_score, :tier, :current_status
+            )
+            """,
+            entries,
+        )
+
+
+def get_portfolio() -> List[Dict[str, Any]]:
+    with _connect() as conn:
+        rows = conn.execute(
+            "SELECT * FROM portfolio ORDER BY application_id"
+        ).fetchall()
+        return [dict(r) for r in rows]
