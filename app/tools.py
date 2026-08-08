@@ -1,5 +1,7 @@
 import json
+import re
 import pandas as pd
+from pathlib import Path
 from typing import Optional
 from fastmcp import FastMCP
 from app.metrics import compute_ltv, compute_dti, compute_risk_score, assign_tier
@@ -7,6 +9,23 @@ from app.rag import retrieve_policy as rag_retrieve_policy
 
 # Initialize the FastMCP server
 mcp = FastMCP("CreditMemoAssistant")
+
+DOCUMENTS_DIR = Path("data/documents")
+_VALID_APPLICATION_ID = re.compile(r"^[A-Za-z0-9_-]+$")
+
+
+def _read_document(application_id: str, filename: str) -> str:
+    """Thin wrapper: read one evidence document JSON for an application_id."""
+    if not _VALID_APPLICATION_ID.match(application_id):
+        return json.dumps({"error": f"invalid application_id: {application_id}"})
+
+    path = DOCUMENTS_DIR / application_id / filename
+    if not path.exists():
+        return json.dumps({
+            "error": f"no {filename} found for application {application_id}"
+        })
+
+    return path.read_text()
 
 @mcp.tool()
 def get_application(index: int = 0) -> str:
@@ -47,3 +66,35 @@ def retrieve_policy(query: str, k: int = 2) -> str:
     """
     policies = rag_retrieve_policy(query, k=k)
     return json.dumps(policies)
+
+@mcp.tool()
+def get_income_verification(application_id: str) -> str:
+    """
+    Get the income verification document for an application (Phase 10 evidence).
+    Thin wrapper over data/documents/{application_id}/income_verification.json.
+    """
+    return _read_document(application_id, "income_verification.json")
+
+@mcp.tool()
+def get_appraisal(application_id: str) -> str:
+    """
+    Get the property appraisal document for an application (Phase 10 evidence).
+    Thin wrapper over data/documents/{application_id}/appraisal.json.
+    """
+    return _read_document(application_id, "appraisal.json")
+
+@mcp.tool()
+def get_credit_summary(application_id: str) -> str:
+    """
+    Get the credit summary document for an application (Phase 10 evidence).
+    Thin wrapper over data/documents/{application_id}/credit_summary.json.
+    """
+    return _read_document(application_id, "credit_summary.json")
+
+@mcp.tool()
+def get_bank_summary(application_id: str) -> str:
+    """
+    Get the bank summary document for an application (Phase 10 evidence).
+    Thin wrapper over data/documents/{application_id}/bank_summary.json.
+    """
+    return _read_document(application_id, "bank_summary.json")
