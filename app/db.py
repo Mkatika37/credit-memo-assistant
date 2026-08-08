@@ -35,6 +35,9 @@ CREATE TABLE IF NOT EXISTS memos (
     memo TEXT,
     policies TEXT,
     investigation_notes TEXT,
+    evidence_gathered TEXT,
+    discrepancies TEXT,
+    evidence_confidence REAL,
     duration_ms REAL
 )
 """
@@ -52,9 +55,21 @@ def _connect():
         conn.close()
 
 
+_NEW_COLUMNS = [
+    ("evidence_gathered", "TEXT"),
+    ("discrepancies", "TEXT"),
+    ("evidence_confidence", "REAL"),
+]
+
+
 def init_db() -> None:
     with _connect() as conn:
         conn.execute(SCHEMA)
+        # Migrate DBs created before Phase 10.3 added these columns.
+        existing = {row["name"] for row in conn.execute("PRAGMA table_info(memos)")}
+        for name, coltype in _NEW_COLUMNS:
+            if name not in existing:
+                conn.execute(f"ALTER TABLE memos ADD COLUMN {name} {coltype}")
 
 
 def save_memo(record: Dict[str, Any]) -> None:
@@ -65,12 +80,14 @@ def save_memo(record: Dict[str, Any]) -> None:
                 request_id, created_at, loan_amount, property_value, income,
                 interest_rate, loan_term, debt_to_income, ltv, dti,
                 risk_score, risk_tier, needs_review, needs_investigation_triggered,
-                loop_count, memo, policies, investigation_notes, duration_ms
+                loop_count, memo, policies, investigation_notes,
+                evidence_gathered, discrepancies, evidence_confidence, duration_ms
             ) VALUES (
                 :request_id, :created_at, :loan_amount, :property_value, :income,
                 :interest_rate, :loan_term, :debt_to_income, :ltv, :dti,
                 :risk_score, :risk_tier, :needs_review, :needs_investigation_triggered,
-                :loop_count, :memo, :policies, :investigation_notes, :duration_ms
+                :loop_count, :memo, :policies, :investigation_notes,
+                :evidence_gathered, :discrepancies, :evidence_confidence, :duration_ms
             )
             """,
             record,
@@ -101,5 +118,11 @@ def _row_to_dict(row: sqlite3.Row) -> Dict[str, Any]:
     d["policies"] = json.loads(d["policies"]) if d["policies"] else []
     d["investigation_notes"] = (
         json.loads(d["investigation_notes"]) if d["investigation_notes"] else []
+    )
+    d["evidence_gathered"] = (
+        json.loads(d["evidence_gathered"]) if d.get("evidence_gathered") else []
+    )
+    d["discrepancies"] = (
+        json.loads(d["discrepancies"]) if d.get("discrepancies") else []
     )
     return d

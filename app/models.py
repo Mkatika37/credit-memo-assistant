@@ -36,3 +36,10 @@ class CreditState(BaseModel):
     missing_fields: List[str] = []
     investigation_notes: List[str] = []
     loop_count: int = 0
+
+    # Phase 10.3 fields
+    needs_evidence: bool = False
+    evidence_reasons: List[str] = []
+    evidence_gathered: List[str] = []
+    discrepancies: List[Dict[str, Any]] = []
+    evidence_confidence: float = 1.0

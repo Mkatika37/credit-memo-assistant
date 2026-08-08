@@ -25,6 +25,7 @@ init_db()
 # --------------------------------------------------------------------------- #
 
 class MemoRequest(BaseModel):
+    application_id: Optional[str] = None
     loan_amount: float
     property_value: Optional[float] = None
     income: Optional[float] = None
@@ -41,6 +42,9 @@ class MemoResponse(BaseModel):
     needs_review: bool
     needs_investigation_triggered: bool
     investigation_notes: List[str]
+    evidence_gathered: List[str]
+    discrepancies: List[Dict[str, Any]]
+    evidence_confidence: float
     memo: str
     audit: Dict[str, Any]
     duration_ms: float
@@ -65,6 +69,9 @@ class MemoHistoryItem(BaseModel):
     memo: str
     policies: List[str] = []
     investigation_notes: List[str] = []
+    evidence_gathered: List[str] = []
+    discrepancies: List[Dict[str, Any]] = []
+    evidence_confidence: Optional[float] = None
     duration_ms: float
 
 
@@ -86,6 +93,11 @@ def _build_initial_state(loan: LoanApplication) -> dict:
         "missing_fields": [],
         "investigation_notes": [],
         "loop_count": 0,
+        "needs_evidence": False,
+        "evidence_reasons": [],
+        "evidence_gathered": [],
+        "discrepancies": [],
+        "evidence_confidence": 1.0,
     }
 
 
@@ -109,6 +121,7 @@ def generate_memo(payload: MemoRequest):
     t0 = time.perf_counter()
 
     loan = LoanApplication(
+        application_id=payload.application_id,
         loan_amount=payload.loan_amount,
         property_value=payload.property_value,
         income=payload.income,
@@ -145,6 +158,9 @@ def generate_memo(payload: MemoRequest):
         "memo": result.get("memo", ""),
         "policies": json.dumps(result.get("policy", [])),
         "investigation_notes": json.dumps(result.get("investigation_notes", [])),
+        "evidence_gathered": json.dumps(result.get("evidence_gathered", [])),
+        "discrepancies": json.dumps(result.get("discrepancies", [])),
+        "evidence_confidence": result.get("evidence_confidence"),
         "duration_ms": duration_ms,
     })
 
@@ -155,6 +171,9 @@ def generate_memo(payload: MemoRequest):
         needs_review=result.get("needs_review", False),
         needs_investigation_triggered=result.get("loop_count", 0) > 0,
         investigation_notes=result.get("investigation_notes", []),
+        evidence_gathered=result.get("evidence_gathered", []),
+        discrepancies=result.get("discrepancies", []),
+        evidence_confidence=result.get("evidence_confidence", 1.0),
         memo=result.get("memo", ""),
         audit=result.get("audit", {}),
         duration_ms=duration_ms,

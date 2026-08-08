@@ -4,6 +4,55 @@ from langchain_core.messages import SystemMessage, HumanMessage
 from app.metrics import compute_ltv, compute_dti, compute_risk_score, assign_tier
 from app.rag import retrieve_policy
 from app.llm import draft_memo, get_llm
+import app.tools as tools
+
+# Phase 10.3 — evidence-gathering thresholds. Same LTV/DTI breakpoints the
+# risk-score weighting uses (metrics.py), so "borderline" here means the same
+# thing it means everywhere else in the system.
+LTV_TIER_BOUNDARIES = [80.0, 90.0, 95.0]
+DTI_TIER_BOUNDARIES = [36.0, 43.0, 50.0]
+EVIDENCE_MARGIN = 3.0
+DISCREPANCY_THRESHOLD_PCT = 5.0  # verified/appraised more than this % below stated counts as a discrepancy
+CONFIDENCE_PENALTY_PER_DISCREPANCY = 0.3
+
+_DOC_FETCHERS = {
+    "income_verification": tools.get_income_verification,
+    "appraisal": tools.get_appraisal,
+    "credit_summary": tools.get_credit_summary,
+    "bank_summary": tools.get_bank_summary,
+}
+
+
+def _is_borderline_or_high(value, boundaries, margin=EVIDENCE_MARGIN):
+    if value is None:
+        return False
+    if value >= boundaries[-1]:
+        return True
+    return any(abs(value - b) <= margin for b in boundaries)
+
+
+def _fallback_document_selection(reasons):
+    """Deterministic mapping used only if the LLM call/parse fails."""
+    docs = []
+    if "ltv_borderline_or_high" in reasons:
+        docs.append("appraisal")
+    if "dti_borderline_or_high" in reasons:
+        docs.extend(["income_verification", "bank_summary"])
+    return docs
+
+
+def _fetch_document(doc_type: str, application_id: str):
+    fetcher = _DOC_FETCHERS.get(doc_type)
+    if fetcher is None:
+        return None
+    try:
+        data = json.loads(fetcher(application_id))
+    except json.JSONDecodeError:
+        return None
+    if "error" in data:
+        return None
+    return data
+
 
 def ingest(state: dict) -> dict:
     return {"audit": {"ingested": True}}
@@ -86,10 +135,25 @@ def triage_node(state: dict) -> dict:
         if cap_note not in notes:
             notes.append(cap_note)
 
+    # Phase 10.3: independent of the composite-score check above, flag
+    # borderline/high LTV or DTI specifically -- these are what decide which
+    # evidence documents this case needs, not just whether to investigate.
+    metrics = state.get("metrics") or {}
+    ltv = metrics.get("ltv")
+    dti = metrics.get("dti")
+    evidence_reasons = []
+    if _is_borderline_or_high(ltv, LTV_TIER_BOUNDARIES):
+        evidence_reasons.append("ltv_borderline_or_high")
+    if _is_borderline_or_high(dti, DTI_TIER_BOUNDARIES):
+        evidence_reasons.append("dti_borderline_or_high")
+    needs_evidence = bool(evidence_reasons) and not state.get("evidence_gathered")
+
     return {
         "needs_investigation": needs_investigation,
         "missing_fields": missing_fields,
-        "investigation_notes": notes
+        "investigation_notes": notes,
+        "needs_evidence": needs_evidence,
+        "evidence_reasons": evidence_reasons,
     }
 
 def investigate_node(state: dict) -> dict:
@@ -160,6 +224,141 @@ def investigate_node(state: dict) -> dict:
         "loop_count": loop_count + 1,
     }
 
+def gather_evidence_node(state: dict) -> dict:
+    """
+    Phase 10.3: reached when triage flags borderline/high LTV or DTI. The
+    agent (LLM) decides which supporting documents THIS case needs and why;
+    retrieval, the stated-vs-verified comparison, and every recompute are
+    plain Python -- the LLM never touches a number.
+    """
+    app = state.get("application")
+    metrics = state.get("metrics") or {}
+    reasons = state.get("evidence_reasons", [])
+    ltv = metrics.get("ltv")
+    dti = metrics.get("dti")
+
+    if not app or not app.application_id:
+        return {
+            "evidence_gathered": ["No application_id on this case; evidence retrieval skipped."],
+            "discrepancies": [],
+            "evidence_confidence": 1.0,
+        }
+
+    context = {
+        "application_id": app.application_id,
+        "ltv": ltv,
+        "dti": dti,
+        "triage_reasons": reasons,
+        "available_documents": {
+            "income_verification": "Verifies stated annual income against employer/payroll records.",
+            "appraisal": "Verifies stated property value against an independent appraisal.",
+            "credit_summary": "Credit bureau report: score, monthly debt payments, delinquencies.",
+            "bank_summary": "Bank statement summary: average deposits and balance.",
+        },
+    }
+
+    system = (
+        "You are a credit underwriting assistant deciding which supporting documents "
+        "to request for THIS specific case, based on what triage flagged. "
+        "Guidance: a borderline-or-high LTV calls for the appraisal document. "
+        "A borderline-or-high DTI calls for income_verification and bank_summary. "
+        "Only request documents relevant to the flagged reasons -- do not request "
+        "documents this case does not need. "
+        "Return a JSON object with a single key 'documents': a list drawn only from "
+        "['income_verification', 'appraisal', 'credit_summary', 'bank_summary']. "
+        "No preamble, no markdown."
+    )
+    human = f"Case:\n{json.dumps(context, indent=2)}"
+
+    # What this case's flagged reasons actually justify. The LLM picks within
+    # this set (or a subset of it) rather than roaming freely -- it decides
+    # WHICH of the case-relevant documents to pull, not whether to go fetch
+    # something unrelated to what triage flagged.
+    allowed = set(_fallback_document_selection(reasons))
+
+    try:
+        llm = get_llm()
+        response = llm.invoke([SystemMessage(content=system), HumanMessage(content=human)])
+        parsed = json.loads(response.content.strip())
+        requested = [d for d in parsed.get("documents", []) if d in allowed]
+    except Exception:
+        requested = []
+
+    if not requested:
+        requested = _fallback_document_selection(reasons)
+
+    fetched: Dict[str, Any] = {}
+    evidence_gathered = []
+    for doc_type in requested:
+        data = _fetch_document(doc_type, app.application_id)
+        if data is None:
+            evidence_gathered.append(f"{doc_type}: unavailable for {app.application_id}")
+            continue
+        fetched[doc_type] = data
+        reason = "ltv_borderline_or_high" if doc_type == "appraisal" else "dti_borderline_or_high"
+        evidence_gathered.append(f"{doc_type} (reason: {reason})")
+
+    discrepancies = []
+
+    if "income_verification" in fetched:
+        doc = fetched["income_verification"]
+        stated = doc.get("stated_annual_income")
+        verified = doc.get("verified_annual_income")
+        if stated and verified is not None:
+            delta_pct = round((stated - verified) / stated * 100.0, 2)
+            if delta_pct > DISCREPANCY_THRESHOLD_PCT:
+                verified_monthly = doc.get("verified_monthly_income") or round(verified / 12.0, 2)
+                recomputed_dti = None
+                if app.debt_to_income is not None and app.income:
+                    stated_monthly_debt = (app.debt_to_income / 100.0) * (app.income / 12.0)
+                    recomputed_dti = compute_dti(stated_monthly_debt, verified_monthly)
+                discrepancies.append({
+                    "field": "income",
+                    "document": "income_verification",
+                    "stated": stated,
+                    "verified": verified,
+                    "delta_pct": delta_pct,
+                    "recomputed_metric": "dti",
+                    "original_metric_value": dti,
+                    "recomputed_metric_value": recomputed_dti,
+                })
+
+    if "appraisal" in fetched:
+        doc = fetched["appraisal"]
+        stated = doc.get("stated_property_value")
+        appraised = doc.get("appraised_value")
+        if stated and appraised is not None:
+            delta_pct = round((stated - appraised) / stated * 100.0, 2)
+            if delta_pct > DISCREPANCY_THRESHOLD_PCT:
+                recomputed_ltv = compute_ltv(app.loan_amount, appraised)
+                discrepancies.append({
+                    "field": "property_value",
+                    "document": "appraisal",
+                    "stated": stated,
+                    "verified": appraised,
+                    "delta_pct": delta_pct,
+                    "recomputed_metric": "ltv",
+                    "original_metric_value": ltv,
+                    "recomputed_metric_value": recomputed_ltv,
+                })
+
+    # If a discrepancy turned up, also pull credit_summary for fuller
+    # context -- a fixed rule, not a fresh LLM judgment call.
+    if discrepancies and "credit_summary" not in fetched:
+        data = _fetch_document("credit_summary", app.application_id)
+        if data is not None:
+            fetched["credit_summary"] = data
+            evidence_gathered.append("credit_summary (reason: discrepancy found, pulled for fuller context)")
+
+    evidence_confidence = round(max(0.0, 1.0 - CONFIDENCE_PENALTY_PER_DISCREPANCY * len(discrepancies)), 2)
+
+    return {
+        "evidence_gathered": evidence_gathered,
+        "discrepancies": discrepancies,
+        "evidence_confidence": evidence_confidence,
+    }
+
+
 def draft_memo_node(state: dict) -> dict:
     facts = {
         "metrics": state.get("metrics"),
@@ -168,21 +367,30 @@ def draft_memo_node(state: dict) -> dict:
         "policies": state.get("policy"),
         "investigation_notes": state.get("investigation_notes"),
         "missing_fields": state.get("missing_fields"),
+        "evidence_gathered": state.get("evidence_gathered"),
+        "discrepancies": state.get("discrepancies"),
+        "evidence_confidence": state.get("evidence_confidence"),
         "application": state.get("application").model_dump() if state.get("application") else None
     }
-    
+
     memo = draft_memo(facts)
     return {"memo": memo}
 
 def review_gate_node(state: dict) -> dict:
     tier = state.get("risk_tier")
-    needs_review = tier in ["HIGH", "CRITICAL"]
-        
+    evidence_confidence = state.get("evidence_confidence", 1.0)
+    # PROJECT_SPEC.md non-negotiable #3: low confidence, like high risk, goes
+    # to human review rather than being presented as final.
+    needs_review = tier in ["HIGH", "CRITICAL"] or evidence_confidence < 0.7
+
     audit = state.get("audit", {})
     audit['metrics'] = state.get("metrics")
     audit['risk_tier'] = tier
     audit['needs_review'] = needs_review
     audit['policies'] = state.get("policy")
     audit['needs_investigation'] = state.get("needs_investigation")
-    
+    audit['evidence_gathered'] = state.get("evidence_gathered")
+    audit['discrepancies'] = state.get("discrepancies")
+    audit['evidence_confidence'] = evidence_confidence
+
     return {"needs_review": needs_review, "audit": audit}

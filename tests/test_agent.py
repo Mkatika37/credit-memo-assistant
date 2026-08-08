@@ -16,6 +16,11 @@ def _initial_state(app: LoanApplication) -> dict:
         "missing_fields": [],
         "investigation_notes": [],
         "loop_count": 0,
+        "needs_evidence": False,
+        "evidence_reasons": [],
+        "evidence_gathered": [],
+        "discrepancies": [],
+        "evidence_confidence": 1.0,
     }
 
 
