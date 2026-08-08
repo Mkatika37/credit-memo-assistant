@@ -1,0 +1,13 @@
+{
+  "application_id": "VA-002963",
+  "document_type": "income_verification",
+  "verifier": "The Work Number (Equifax)",
+  "employer_name": "Piedmont Retail Group",
+  "employment_status": "Full-time, salaried",
+  "verification_method": "Employer letter + W-2",
+  "verification_date": "2025-11-04",
+  "stated_annual_income": 158000.0,
+  "verified_annual_income": 162500.0,
+  "verified_monthly_income": 13541.67,
+  "notes": "Verified income is consistent with the amount stated on the application."
+}

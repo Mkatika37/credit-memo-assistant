@@ -1,0 +1,4 @@
+LEND-007 — Documentation and auditability
+Every drafted memo must record the computed metrics, the policies applied (by
+ID), the risk tier, and whether the case was escalated for review, so any memo
+can be reconstructed and audited.

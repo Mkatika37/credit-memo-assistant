@@ -1,0 +1,4 @@
+LEND-004 — Risk tiers and escalation
+Composite risk score determines tier: LOW <0.30, MEDIUM 0.30–0.60,
+HIGH 0.60–0.80, CRITICAL >0.80. HIGH and CRITICAL applications must be flagged
+for human underwriter review and may not be presented as approved.

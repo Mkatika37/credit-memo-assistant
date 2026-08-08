@@ -1,0 +1,13 @@
+{
+  "application_id": "VA-001977",
+  "document_type": "income_verification",
+  "verifier": "Argyle Verification Services",
+  "employer_name": "Blue Ridge Manufacturing",
+  "employment_status": "Full-time, 1-3 yrs tenure",
+  "verification_method": "Employer letter + W-2",
+  "verification_date": "2025-11-04",
+  "stated_annual_income": 39000.0,
+  "verified_annual_income": 24300.0,
+  "verified_monthly_income": 2025.0,
+  "notes": "Base salary confirmed with employer; stated income appears to have included bonus/commission or co-applicant earnings not substantiated by this verification."
+}

@@ -1,0 +1,5 @@
+LEND-001 — Loan-to-Value (LTV) limits
+Standard conforming loans require LTV at or below 80%. LTV between 80% and 95%
+requires private mortgage insurance (PMI). LTV above 95% is high-risk and
+requires senior underwriter approval. LTV weighting in the risk score:
+<80% = 0.2, 80–90% = 0.5, 90–95% = 0.8, >95% = 1.0.

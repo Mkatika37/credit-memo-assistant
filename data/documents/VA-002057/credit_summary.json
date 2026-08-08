@@ -1,0 +1,13 @@
+{
+  "application_id": "VA-002057",
+  "document_type": "credit_summary",
+  "bureau": "Experian",
+  "report_date": "2025-11-02",
+  "credit_score": 620,
+  "open_tradelines": 11,
+  "total_monthly_debt_payments": 3480.0,
+  "delinquencies_24mo": 0,
+  "bankruptcies": 0,
+  "collections_count": 0,
+  "notes": "Standard tri-merge credit summary; no demographic data included."
+}

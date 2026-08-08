@@ -1,0 +1,13 @@
+{
+  "application_id": "VA-001977",
+  "document_type": "credit_summary",
+  "bureau": "TransUnion",
+  "report_date": "2025-11-02",
+  "credit_score": 764,
+  "open_tradelines": 9,
+  "total_monthly_debt_payments": 1332.5,
+  "delinquencies_24mo": 2,
+  "bankruptcies": 0,
+  "collections_count": 0,
+  "notes": "Standard tri-merge credit summary; no demographic data included."
+}

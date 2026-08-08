@@ -1,0 +1,4 @@
+LEND-005 — Human-in-the-loop requirement
+No application is approved by the system. The system produces a recommendation
+and a drafted memo; a human loan officer makes the final decision. This applies
+to every application regardless of risk tier.

@@ -1,0 +1,13 @@
+{
+  "application_id": "VA-001166",
+  "document_type": "credit_summary",
+  "bureau": "Equifax",
+  "report_date": "2025-11-02",
+  "credit_score": 760,
+  "open_tradelines": 9,
+  "total_monthly_debt_payments": 3388.33,
+  "delinquencies_24mo": 0,
+  "bankruptcies": 0,
+  "collections_count": 1,
+  "notes": "Standard tri-merge credit summary; no demographic data included."
+}

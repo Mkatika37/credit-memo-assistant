@@ -1,0 +1,65 @@
+from langgraph.graph import StateGraph, START, END
+from typing import TypedDict, Optional, List, Dict, Any
+from app.models import LoanApplication
+from app.nodes import (
+    ingest, compute_metrics_node, retrieve_policy_node, 
+    assess_risk_node, draft_memo_node, review_gate_node,
+    triage_node, investigate_node
+)
+
+class GraphState(TypedDict):
+    application: LoanApplication
+    metrics: Optional[dict]
+    policy: List[str]
+    risk_score: Optional[float]
+    risk_tier: Optional[str]
+    needs_review: bool
+    memo: Optional[str]
+    audit: Dict[str, Any]
+    
+    # Phase 6.5 additions
+    needs_investigation: bool
+    missing_fields: List[str]
+    investigation_notes: List[str]
+    loop_count: int
+
+def route_triage(state: GraphState):
+    if state.get("needs_investigation") and state.get("loop_count", 0) < 2:
+        return "investigate"
+    return "draft_memo"
+
+workflow = StateGraph(GraphState)
+
+workflow.add_node("ingest", ingest)
+workflow.add_node("compute_metrics", compute_metrics_node)
+workflow.add_node("retrieve_policy", retrieve_policy_node)
+workflow.add_node("assess_risk", assess_risk_node)
+workflow.add_node("triage", triage_node)
+workflow.add_node("investigate", investigate_node)
+workflow.add_node("draft_memo", draft_memo_node)
+workflow.add_node("review_gate", review_gate_node)
+
+workflow.add_edge(START, "ingest")
+workflow.add_edge("ingest", "compute_metrics")
+workflow.add_edge("compute_metrics", "retrieve_policy")
+workflow.add_edge("retrieve_policy", "assess_risk")
+workflow.add_edge("assess_risk", "triage")
+
+# Triage conditional edge
+workflow.add_conditional_edges(
+    "triage", 
+    route_triage, 
+    {
+        "investigate": "investigate",
+        "draft_memo": "draft_memo"
+    }
+)
+
+# Bounded re-assessment loop: investigate feeds back into compute_metrics so
+# the case is re-triaged with fresh context. route_triage (with its loop_count
+# cap) decides whether to investigate again or move on to draft_memo.
+workflow.add_edge("investigate", "compute_metrics")
+workflow.add_edge("draft_memo", "review_gate")
+workflow.add_edge("review_gate", END)
+
+app_graph = workflow.compile()

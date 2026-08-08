@@ -1,0 +1,12 @@
+{
+  "application_id": "VA-002358",
+  "document_type": "appraisal",
+  "appraiser_firm": "James River Valuation Services",
+  "appraisal_date": "2025-11-08",
+  "appraisal_method": "Sales Comparison Approach",
+  "comparable_count": 3,
+  "condition_rating": "C3",
+  "stated_property_value": 495000.0,
+  "appraised_value": 486600.0,
+  "notes": "Appraised value is consistent with the stated property value."
+}

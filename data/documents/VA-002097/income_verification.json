@@ -1,0 +1,13 @@
+{
+  "application_id": "VA-002097",
+  "document_type": "income_verification",
+  "verifier": "Truv Income Verification",
+  "employer_name": "Capitol Consulting Associates",
+  "employment_status": "Full-time, 1-3 yrs tenure",
+  "verification_method": "Pay stubs (2 most recent) + W-2",
+  "verification_date": "2025-11-04",
+  "stated_annual_income": 49000.0,
+  "verified_annual_income": 48500.0,
+  "verified_monthly_income": 4041.67,
+  "notes": "Verified income is consistent with the amount stated on the application."
+}

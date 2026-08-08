@@ -1,0 +1,12 @@
+{
+  "application_id": "VA-001175",
+  "document_type": "appraisal",
+  "appraiser_firm": "Commonwealth Real Estate Appraisers",
+  "appraisal_date": "2025-11-08",
+  "appraisal_method": "Sales Comparison Approach",
+  "comparable_count": 4,
+  "condition_rating": "C4",
+  "stated_property_value": 495000.0,
+  "appraised_value": 437000.0,
+  "notes": "Comparable sales in the subject's market area support a valuation below the contract/stated price; condition and recent comps did not justify the higher figure."
+}

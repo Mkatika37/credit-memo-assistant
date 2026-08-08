@@ -1,0 +1,5 @@
+LEND-006 — Fair lending / prohibited factors
+Credit assessment must be based solely on financial and property attributes.
+Protected characteristics (race, ethnicity, sex, age, national origin) must
+never influence a score, tier, or recommendation, and must not appear in the
+memo. This is a hard compliance requirement.

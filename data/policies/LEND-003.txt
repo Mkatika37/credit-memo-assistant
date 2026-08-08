@@ -1,0 +1,4 @@
+LEND-003 — Interest-rate risk band
+Rate spread relative to the prevailing market rate signals pricing risk. Rate
+weighting: <4% = 0.2, 4–6% = 0.5, 6–8% = 0.8, >8% = 1.0. In a high-rate
+environment a fixed macro-stress offset may be applied.

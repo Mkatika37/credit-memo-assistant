@@ -1,0 +1,13 @@
+{
+  "application_id": "VA-001127",
+  "document_type": "income_verification",
+  "verifier": "Truv Income Verification",
+  "employer_name": "Commonwealth Health Partners",
+  "employment_status": "Full-time, salaried",
+  "verification_method": "Pay stubs (2 most recent) + W-2",
+  "verification_date": "2025-11-04",
+  "stated_annual_income": 71000.0,
+  "verified_annual_income": 69100.0,
+  "verified_monthly_income": 5758.33,
+  "notes": "Verified income is consistent with the amount stated on the application."
+}

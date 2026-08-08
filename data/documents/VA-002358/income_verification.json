@@ -1,0 +1,13 @@
+{
+  "application_id": "VA-002358",
+  "document_type": "income_verification",
+  "verifier": "Argyle Verification Services",
+  "employer_name": "Tidewater Systems Inc.",
+  "employment_status": "Full-time, 3+ yrs tenure",
+  "verification_method": "Pay stubs (2 most recent) + W-2",
+  "verification_date": "2025-11-04",
+  "stated_annual_income": 400000.0,
+  "verified_annual_income": 391100.0,
+  "verified_monthly_income": 32591.67,
+  "notes": "Verified income is consistent with the amount stated on the application."
+}

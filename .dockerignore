@@ -1,0 +1,13 @@
+.git
+.env
+.pytest_cache
+__pycache__
+**/__pycache__
+*.pyc
+data/chromadb
+data/hmda_raw.csv
+credit-memo-docs
+frontend
+tests
+scripts
+*.md

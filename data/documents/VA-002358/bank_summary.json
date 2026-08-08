@@ -1,0 +1,11 @@
+{
+  "application_id": "VA-002358",
+  "document_type": "bank_summary",
+  "bank_name": "Old Dominion Federal Credit Union",
+  "statement_period": "Trailing 3 months",
+  "average_monthly_balance": 41062.22,
+  "average_monthly_deposits": 32591.96,
+  "overdrafts_12mo": 0,
+  "account_age_years": 6,
+  "notes": "Deposits reflect verified income, not the amount stated on the application."
+}

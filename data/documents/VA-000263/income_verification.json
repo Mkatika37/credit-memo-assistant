@@ -1,0 +1,13 @@
+{
+  "application_id": "VA-000263",
+  "document_type": "income_verification",
+  "verifier": "Truv Income Verification",
+  "employer_name": "Appalachian Energy Co.",
+  "employment_status": "Full-time, 3+ yrs tenure",
+  "verification_method": "Direct employer/payroll feed",
+  "verification_date": "2025-11-04",
+  "stated_annual_income": 48000.0,
+  "verified_annual_income": 49400.0,
+  "verified_monthly_income": 4116.67,
+  "notes": "Verified income is consistent with the amount stated on the application."
+}

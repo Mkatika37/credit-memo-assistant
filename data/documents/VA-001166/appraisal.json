@@ -1,0 +1,12 @@
+{
+  "application_id": "VA-001166",
+  "document_type": "appraisal",
+  "appraiser_firm": "Rappahannock Appraisal Group",
+  "appraisal_date": "2025-11-08",
+  "appraisal_method": "Sales Comparison Approach",
+  "comparable_count": 4,
+  "condition_rating": "C3",
+  "stated_property_value": 445000.0,
+  "appraised_value": 437600.0,
+  "notes": "Appraised value is consistent with the stated property value."
+}

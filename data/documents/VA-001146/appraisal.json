@@ -1,0 +1,12 @@
+{
+  "application_id": "VA-001146",
+  "document_type": "appraisal",
+  "appraiser_firm": "Commonwealth Real Estate Appraisers",
+  "appraisal_date": "2025-11-08",
+  "appraisal_method": "Sales Comparison Approach",
+  "comparable_count": 3,
+  "condition_rating": "C2",
+  "stated_property_value": 295000.0,
+  "appraised_value": 300800.0,
+  "notes": "Appraised value is consistent with the stated property value."
+}

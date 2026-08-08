@@ -1,0 +1,282 @@
+{
+  "VA-000260": {
+    "discrepancy_type": "appraisal",
+    "stated_income": 148000.0,
+    "verified_income": 148500.0,
+    "stated_property_value": 615000.0,
+    "appraised_value": 530600.0
+  },
+  "VA-001946": {
+    "discrepancy_type": "none",
+    "stated_income": 82000.0,
+    "verified_income": 81000.0,
+    "stated_property_value": 635000.0,
+    "appraised_value": 625500.0
+  },
+  "VA-001940": {
+    "discrepancy_type": "none",
+    "stated_income": 214000.0,
+    "verified_income": 208600.0,
+    "stated_property_value": 595000.0,
+    "appraised_value": 597800.0
+  },
+  "VA-001141": {
+    "discrepancy_type": "none",
+    "stated_income": 57000.0,
+    "verified_income": 58700.0,
+    "stated_property_value": 195000.0,
+    "appraised_value": 197800.0
+  },
+  "VA-002869": {
+    "discrepancy_type": "none",
+    "stated_income": 204000.0,
+    "verified_income": 198900.0,
+    "stated_property_value": 865000.0,
+    "appraised_value": 877300.0
+  },
+  "VA-001977": {
+    "discrepancy_type": "income",
+    "stated_income": 39000.0,
+    "verified_income": 24300.0,
+    "stated_property_value": 165000.0,
+    "appraised_value": 160100.0
+  },
+  "VA-002633": {
+    "discrepancy_type": "none",
+    "stated_income": 220000.0,
+    "verified_income": 225300.0,
+    "stated_property_value": 725000.0,
+    "appraised_value": 717700.0
+  },
+  "VA-000828": {
+    "discrepancy_type": "none",
+    "stated_income": 488000.0,
+    "verified_income": 477800.0,
+    "stated_property_value": 1455000.0,
+    "appraised_value": 1416500.0
+  },
+  "VA-002938": {
+    "discrepancy_type": "appraisal",
+    "stated_income": 83000.0,
+    "verified_income": 82900.0,
+    "stated_property_value": 355000.0,
+    "appraised_value": 313300.0
+  },
+  "VA-002963": {
+    "discrepancy_type": "none",
+    "stated_income": 158000.0,
+    "verified_income": 162500.0,
+    "stated_property_value": 605000.0,
+    "appraised_value": 614300.0
+  },
+  "VA-001988": {
+    "discrepancy_type": "income",
+    "stated_income": 76000.0,
+    "verified_income": 59300.0,
+    "stated_property_value": 535000.0,
+    "appraised_value": 538500.0
+  },
+  "VA-000636": {
+    "discrepancy_type": "appraisal",
+    "stated_income": 86000.0,
+    "verified_income": 84400.0,
+    "stated_property_value": 515000.0,
+    "appraised_value": 459600.0
+  },
+  "VA-002180": {
+    "discrepancy_type": "income",
+    "stated_income": 124000.0,
+    "verified_income": 85100.0,
+    "stated_property_value": 575000.0,
+    "appraised_value": 579100.0
+  },
+  "VA-001773": {
+    "discrepancy_type": "none",
+    "stated_income": 75000.0,
+    "verified_income": 75700.0,
+    "stated_property_value": 335000.0,
+    "appraised_value": 327100.0
+  },
+  "VA-000273": {
+    "discrepancy_type": "none",
+    "stated_income": 62000.0,
+    "verified_income": 61000.0,
+    "stated_property_value": 235000.0,
+    "appraised_value": 232900.0
+  },
+  "VA-002922": {
+    "discrepancy_type": "income",
+    "stated_income": 106000.0,
+    "verified_income": 75100.0,
+    "stated_property_value": 555000.0,
+    "appraised_value": 543100.0
+  },
+  "VA-002990": {
+    "discrepancy_type": "none",
+    "stated_income": 113000.0,
+    "verified_income": 111500.0,
+    "stated_property_value": 335000.0,
+    "appraised_value": 325400.0
+  },
+  "VA-001326": {
+    "discrepancy_type": "none",
+    "stated_income": 101000.0,
+    "verified_income": 103300.0,
+    "stated_property_value": 755000.0,
+    "appraised_value": 737500.0
+  },
+  "VA-001420": {
+    "discrepancy_type": "none",
+    "stated_income": 104000.0,
+    "verified_income": 104900.0,
+    "stated_property_value": 525000.0,
+    "appraised_value": 534600.0
+  },
+  "VA-001673": {
+    "discrepancy_type": "income",
+    "stated_income": 232000.0,
+    "verified_income": 152900.0,
+    "stated_property_value": 635000.0,
+    "appraised_value": 616600.0
+  },
+  "VA-000509": {
+    "discrepancy_type": "none",
+    "stated_income": 139000.0,
+    "verified_income": 142900.0,
+    "stated_property_value": 405000.0,
+    "appraised_value": 393700.0
+  },
+  "VA-000892": {
+    "discrepancy_type": "appraisal",
+    "stated_income": 455000.0,
+    "verified_income": 463200.0,
+    "stated_property_value": 1305000.0,
+    "appraised_value": 1178700.0
+  },
+  "VA-002358": {
+    "discrepancy_type": "none",
+    "stated_income": 400000.0,
+    "verified_income": 391100.0,
+    "stated_property_value": 495000.0,
+    "appraised_value": 486600.0
+  },
+  "VA-002647": {
+    "discrepancy_type": "none",
+    "stated_income": 98000.0,
+    "verified_income": 95300.0,
+    "stated_property_value": 435000.0,
+    "appraised_value": 433100.0
+  },
+  "VA-002560": {
+    "discrepancy_type": "none",
+    "stated_income": 135000.0,
+    "verified_income": 133700.0,
+    "stated_property_value": 335000.0,
+    "appraised_value": 341400.0
+  },
+  "VA-001166": {
+    "discrepancy_type": "none",
+    "stated_income": 107000.0,
+    "verified_income": 108200.0,
+    "stated_property_value": 445000.0,
+    "appraised_value": 437600.0
+  },
+  "VA-002843": {
+    "discrepancy_type": "none",
+    "stated_income": 530000.0,
+    "verified_income": 529200.0,
+    "stated_property_value": 2115000.0,
+    "appraised_value": 2133600.0
+  },
+  "VA-002635": {
+    "discrepancy_type": "none",
+    "stated_income": 45000.0,
+    "verified_income": 44100.0,
+    "stated_property_value": 165000.0,
+    "appraised_value": 166000.0
+  },
+  "VA-002283": {
+    "discrepancy_type": "none",
+    "stated_income": 72000.0,
+    "verified_income": 73800.0,
+    "stated_property_value": 375000.0,
+    "appraised_value": 374700.0
+  },
+  "VA-001974": {
+    "discrepancy_type": "none",
+    "stated_income": 162000.0,
+    "verified_income": 159500.0,
+    "stated_property_value": 955000.0,
+    "appraised_value": 962100.0
+  },
+  "VA-000786": {
+    "discrepancy_type": "appraisal",
+    "stated_income": 359000.0,
+    "verified_income": 364200.0,
+    "stated_property_value": 1005000.0,
+    "appraised_value": 857000.0
+  },
+  "VA-001127": {
+    "discrepancy_type": "none",
+    "stated_income": 71000.0,
+    "verified_income": 69100.0,
+    "stated_property_value": 465000.0,
+    "appraised_value": 466800.0
+  },
+  "VA-001146": {
+    "discrepancy_type": "none",
+    "stated_income": 61000.0,
+    "verified_income": 59200.0,
+    "stated_property_value": 295000.0,
+    "appraised_value": 300800.0
+  },
+  "VA-002057": {
+    "discrepancy_type": "none",
+    "stated_income": 87000.0,
+    "verified_income": 89000.0,
+    "stated_property_value": 195000.0,
+    "appraised_value": 197900.0
+  },
+  "VA-002097": {
+    "discrepancy_type": "none",
+    "stated_income": 49000.0,
+    "verified_income": 48500.0,
+    "stated_property_value": 295000.0,
+    "appraised_value": 300000.0
+  },
+  "VA-002345": {
+    "discrepancy_type": "income",
+    "stated_income": 81000.0,
+    "verified_income": 54700.0,
+    "stated_property_value": 315000.0,
+    "appraised_value": 318700.0
+  },
+  "VA-002845": {
+    "discrepancy_type": "none",
+    "stated_income": 104000.0,
+    "verified_income": 103400.0,
+    "stated_property_value": 505000.0,
+    "appraised_value": 491900.0
+  },
+  "VA-000695": {
+    "discrepancy_type": "none",
+    "stated_income": 134000.0,
+    "verified_income": 132000.0,
+    "stated_property_value": 305000.0,
+    "appraised_value": 299500.0
+  },
+  "VA-000263": {
+    "discrepancy_type": "none",
+    "stated_income": 48000.0,
+    "verified_income": 49400.0,
+    "stated_property_value": 735000.0,
+    "appraised_value": 720000.0
+  },
+  "VA-001175": {
+    "discrepancy_type": "appraisal",
+    "stated_income": 57000.0,
+    "verified_income": 57800.0,
+    "stated_property_value": 495000.0,
+    "appraised_value": 437000.0
+  }
+}

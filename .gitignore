@@ -1,0 +1,24 @@
+# Ignore raw HMDA data (sensitive/large)
+data/hmda_raw.csv
+data/state_*.csv
+
+# Generated locally, rebuilt from data/policies/ and runtime requests
+data/credit_memo.db
+data/chromadb/
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.Python
+env/
+venv/
+.venv/
+.pytest_cache/
+
+# Environment variables
+.env
+
+# Local Claude Code settings
+.claude/settings.local.json

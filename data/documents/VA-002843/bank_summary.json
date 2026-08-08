@@ -1,0 +1,11 @@
+{
+  "application_id": "VA-002843",
+  "document_type": "bank_summary",
+  "bank_name": "Virginia Community Bank",
+  "statement_period": "Trailing 3 months",
+  "average_monthly_balance": 80207.91,
+  "average_monthly_deposits": 44671.84,
+  "overdrafts_12mo": 0,
+  "account_age_years": 14,
+  "notes": "Deposits reflect verified income, not the amount stated on the application."
+}
