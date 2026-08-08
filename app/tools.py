@@ -7,6 +7,7 @@ from fastmcp import FastMCP
 from app.metrics import compute_ltv, compute_dti, compute_risk_score, assign_tier
 from app.rag import retrieve_policy as rag_retrieve_policy
 from app.db import get_portfolio
+from app.policy_impact import simulate_policy_change as _simulate_policy_change
 
 # Initialize the FastMCP server
 mcp = FastMCP("CreditMemoAssistant")
@@ -111,3 +112,20 @@ def load_portfolio() -> str:
     under changed policy thresholds.
     """
     return json.dumps(get_portfolio())
+
+@mcp.tool()
+def simulate_policy_change(changes: dict) -> str:
+    """
+    Re-score the current portfolio under a changed policy (Phase 11 Part B).
+    `changes` is a dict of {named_threshold: new_value} -- see
+    app.policy.NAMED_THRESHOLDS for the allowed names (e.g. "dti_qm_limit",
+    "ltv_high_risk_threshold"). Deterministic: the same app/metrics.py
+    scoring engine as the credit-memo graph, just with different thresholds.
+    Returns the before/after tier and risk score per loan; this simulates,
+    it does not alter the stored portfolio.
+    """
+    try:
+        results = _simulate_policy_change(changes)
+    except ValueError as exc:
+        return json.dumps({"error": str(exc)})
+    return json.dumps(results)

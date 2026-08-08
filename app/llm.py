@@ -49,14 +49,56 @@ def draft_memo(facts: dict) -> str:
     `facts` should contain metrics, risk_tier, and relevant policies.
     """
     llm = get_llm()
-    
+
     facts_str = json.dumps(facts, indent=2)
     prompt = f"Please draft a credit memo using the following facts:\n\n{facts_str}"
-    
+
     messages = [
         SystemMessage(content=SYSTEM_PROMPT),
         HumanMessage(content=prompt)
     ]
-    
+
+    response = llm.invoke(messages)
+    return response.content.strip()
+
+
+IMPACT_REPORT_SYSTEM_PROMPT = """You are an AI risk-analytics assistant drafting a
+policy-impact report for a risk officer, based on a deterministic portfolio
+re-scoring simulation that has already been run in Python.
+
+RULES:
+1. Use ONLY the provided facts -- every count, dollar figure, and percentage
+   in 'summary' was already computed deterministically. NEVER compute, estimate,
+   or restate a number that isn't already there, and never invent a new one.
+2. State plainly: total loans in the portfolio, how many change tier, the
+   total dollar exposure newly flagged, and which segment (metric and band)
+   is driving the change, using only 'summary's numbers.
+3. Reference the specific policy threshold(s) that changed (name and old/new
+   value, from 'policy_change').
+4. Keep it concise, under ~250 words, in plain language suitable to bring to
+   a risk committee.
+5. End with this exact sentence, verbatim: "This is a simulation to inform a
+   human decision -- no loan's status changes as a result."
+6. Do not include a conversational preamble; just return the drafted report.
+"""
+
+
+def draft_impact_report(facts: dict) -> str:
+    """
+    Drafts a policy-impact report using the configured LLM.
+    `facts` should contain the policy change requested and the deterministic
+    impact summary (app.policy_impact.summarize_impact's output) -- the LLM
+    only narrates these already-computed numbers.
+    """
+    llm = get_llm()
+
+    facts_str = json.dumps(facts, indent=2)
+    prompt = f"Please draft a policy-impact report using the following facts:\n\n{facts_str}"
+
+    messages = [
+        SystemMessage(content=IMPACT_REPORT_SYSTEM_PROMPT),
+        HumanMessage(content=prompt)
+    ]
+
     response = llm.invoke(messages)
     return response.content.strip()

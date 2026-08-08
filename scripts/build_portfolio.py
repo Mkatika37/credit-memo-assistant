@@ -76,6 +76,8 @@ def build() -> list[dict]:
             "risk_score": round(score, 4),
             "tier": tier,
             "current_status": status,
+            "loan_amount": float(row["loan_amount"]),
+            "interest_rate": float(row["interest_rate"]),
         })
 
     init_db()

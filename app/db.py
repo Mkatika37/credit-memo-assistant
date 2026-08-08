@@ -53,7 +53,9 @@ CREATE TABLE IF NOT EXISTS portfolio (
     dti REAL,
     risk_score REAL,
     tier TEXT,
-    current_status TEXT
+    current_status TEXT,
+    loan_amount REAL,
+    interest_rate REAL
 )
 """
 
@@ -76,6 +78,14 @@ _NEW_COLUMNS = [
     ("evidence_confidence", "REAL"),
 ]
 
+# Phase 11 Part B needs loan_amount (dollar exposure) and interest_rate
+# (required input to compute_risk_score) alongside the columns Phase 11.1
+# already shipped with.
+_NEW_PORTFOLIO_COLUMNS = [
+    ("loan_amount", "REAL"),
+    ("interest_rate", "REAL"),
+]
+
 
 def init_db() -> None:
     with _connect() as conn:
@@ -86,6 +96,12 @@ def init_db() -> None:
         for name, coltype in _NEW_COLUMNS:
             if name not in existing:
                 conn.execute(f"ALTER TABLE memos ADD COLUMN {name} {coltype}")
+
+        # Migrate portfolio DBs created before Phase 11 Part B added these.
+        existing_portfolio = {row["name"] for row in conn.execute("PRAGMA table_info(portfolio)")}
+        for name, coltype in _NEW_PORTFOLIO_COLUMNS:
+            if name not in existing_portfolio:
+                conn.execute(f"ALTER TABLE portfolio ADD COLUMN {name} {coltype}")
 
 
 def save_memo(record: Dict[str, Any]) -> None:
@@ -150,9 +166,11 @@ def save_portfolio_entries(entries: List[Dict[str, Any]]) -> None:
         conn.executemany(
             """
             INSERT OR REPLACE INTO portfolio (
-                application_id, ltv, dti, risk_score, tier, current_status
+                application_id, ltv, dti, risk_score, tier, current_status,
+                loan_amount, interest_rate
             ) VALUES (
-                :application_id, :ltv, :dti, :risk_score, :tier, :current_status
+                :application_id, :ltv, :dti, :risk_score, :tier, :current_status,
+                :loan_amount, :interest_rate
             )
             """,
             entries,

@@ -53,4 +53,7 @@ def test_load_portfolio_mcp_tool_matches_db():
     assert len(via_tool) == len(via_db)
     assert {r["application_id"] for r in via_tool} == {r["application_id"] for r in via_db}
     first = via_tool[0]
-    assert set(first.keys()) == {"application_id", "ltv", "dti", "risk_score", "tier", "current_status"}
+    assert set(first.keys()) == {
+        "application_id", "ltv", "dti", "risk_score", "tier", "current_status",
+        "loan_amount", "interest_rate",
+    }
