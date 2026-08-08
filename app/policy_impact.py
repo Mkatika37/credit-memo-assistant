@@ -163,6 +163,32 @@ def parse_policy_change(instruction: str) -> Dict[str, float]:
     return {k: v for k, v in parsed.items() if k in NAMED_THRESHOLDS}
 
 
+def run_policy_impact_from_changes(changes: Dict[str, float], instruction: str = None) -> Dict[str, Any]:
+    """
+    simulate -> summarize -> draft report, given an already-structured
+    changes dict (e.g. from UI sliders, no LLM parsing needed). This is what
+    run_policy_impact delegates to once it has a changes dict, and what the
+    API's POST /policy-impact uses directly when the caller already knows
+    the exact thresholds. Simulates only -- no portfolio row or loan status
+    is changed by this call.
+    """
+    results = simulate_policy_change(changes)
+    summary = summarize_impact(results, changes)
+    report = draft_impact_report({
+        "instruction": instruction,
+        "policy_change": changes,
+        "summary": summary,
+    })
+
+    return {
+        "instruction": instruction,
+        "policy_change": changes,
+        "results": results,
+        "summary": summary,
+        "report": report,
+    }
+
+
 def run_policy_impact(instruction: str) -> Dict[str, Any]:
     """
     Full pipeline: parse (LLM) -> simulate (Python) -> summarize (Python) ->
@@ -182,18 +208,4 @@ def run_policy_impact(instruction: str) -> Dict[str, Any]:
             ),
         }
 
-    results = simulate_policy_change(changes)
-    summary = summarize_impact(results, changes)
-    report = draft_impact_report({
-        "instruction": instruction,
-        "policy_change": changes,
-        "summary": summary,
-    })
-
-    return {
-        "instruction": instruction,
-        "policy_change": changes,
-        "results": results,
-        "summary": summary,
-        "report": report,
-    }
+    return run_policy_impact_from_changes(changes, instruction=instruction)

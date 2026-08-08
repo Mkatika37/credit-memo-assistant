@@ -83,6 +83,11 @@ RULES:
 """
 
 
+IMPACT_REPORT_DISCLAIMER = (
+    "This is a simulation to inform a human decision -- no loan's status changes as a result."
+)
+
+
 def draft_impact_report(facts: dict) -> str:
     """
     Drafts a policy-impact report using the configured LLM.
@@ -101,4 +106,10 @@ def draft_impact_report(facts: dict) -> str:
     ]
 
     response = llm.invoke(messages)
-    return response.content.strip()
+    report = response.content.strip()
+
+    # Compliance-critical: don't rely on the LLM alone to include this every
+    # time. If it dropped or reworded the disclaimer, append it verbatim.
+    if IMPACT_REPORT_DISCLAIMER not in report:
+        report = f"{report}\n\n{IMPACT_REPORT_DISCLAIMER}"
+    return report

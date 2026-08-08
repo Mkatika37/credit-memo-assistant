@@ -1,6 +1,7 @@
 import json
 import time
 import uuid
+from collections import Counter
 from datetime import datetime, timezone
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import JSONResponse
@@ -9,7 +10,9 @@ from typing import Any, Dict, List, Optional
 
 from app.models import LoanApplication
 from app.agent import app_graph
-from app.db import init_db, save_memo, get_memo, list_memos
+from app.db import init_db, save_memo, get_memo, list_memos, get_portfolio
+from app.policy import DEFAULT_POLICY, NAMED_THRESHOLDS
+from app.policy_impact import run_policy_impact, run_policy_impact_from_changes
 
 app = FastAPI(
     title="AI Credit Memo Assistant",
@@ -73,6 +76,60 @@ class MemoHistoryItem(BaseModel):
     discrepancies: List[Dict[str, Any]] = []
     evidence_confidence: Optional[float] = None
     duration_ms: float
+
+
+class PortfolioLoan(BaseModel):
+    application_id: str
+    ltv: Optional[float] = None
+    dti: Optional[float] = None
+    risk_score: Optional[float] = None
+    tier: Optional[str] = None
+    current_status: Optional[str] = None
+    loan_amount: Optional[float] = None
+    interest_rate: Optional[float] = None
+
+
+class PortfolioSummary(BaseModel):
+    total_loans: int
+    total_exposure: float
+    tier_counts: Dict[str, int]
+
+
+class PortfolioResponse(BaseModel):
+    summary: PortfolioSummary
+    loans: List[PortfolioLoan]
+
+
+class PolicyThresholdsResponse(BaseModel):
+    default_policy: Dict[str, List[float]]
+    named_thresholds: Dict[str, str]  # name -> "array_key[index]", so the UI knows what each name means
+
+
+class PolicyImpactRequest(BaseModel):
+    instruction: Optional[str] = None
+    changes: Optional[Dict[str, float]] = None
+
+
+class PolicyImpactLoanResult(BaseModel):
+    application_id: str
+    ltv: Optional[float] = None
+    dti: Optional[float] = None
+    interest_rate: Optional[float] = None
+    loan_amount: Optional[float] = None
+    old_risk_score: Optional[float] = None
+    new_risk_score: Optional[float] = None
+    old_tier: str
+    new_tier: str
+    tier_changed: bool
+    newly_flagged: bool
+
+
+class PolicyImpactResponse(BaseModel):
+    instruction: Optional[str] = None
+    policy_change: Dict[str, float]
+    results: List[PolicyImpactLoanResult]
+    summary: Optional[Dict[str, Any]] = None
+    report: str
 
 
 # --------------------------------------------------------------------------- #
@@ -208,3 +265,62 @@ def quick_metrics(loan_amount: float, property_value: float, dti: float, rate: f
     score = compute_risk_score(ltv, dti, rate)
     tier = assign_tier(score)
     return {"ltv": ltv, "dti": dti, "risk_score": score, "risk_tier": tier}
+
+
+@app.get("/portfolio", response_model=PortfolioResponse, tags=["Portfolio"])
+def get_portfolio_view():
+    """
+    Phase 11.1's scored "current book" (app.db.get_portfolio, populated by
+    scripts/build_portfolio.py) plus a deterministic summary -- total loans,
+    total dollar exposure, and a count by tier. No LLM, no re-scoring here.
+    """
+    loans = get_portfolio()
+    tier_counts = dict(Counter(loan["tier"] for loan in loans if loan.get("tier")))
+    total_exposure = round(sum(loan.get("loan_amount") or 0.0 for loan in loans), 2)
+
+    return PortfolioResponse(
+        summary=PortfolioSummary(
+            total_loans=len(loans),
+            total_exposure=total_exposure,
+            tier_counts=tier_counts,
+        ),
+        loans=loans,
+    )
+
+
+@app.get("/policy-thresholds", response_model=PolicyThresholdsResponse, tags=["Policy Impact"])
+def get_policy_thresholds():
+    """
+    The current (default) policy thresholds and the full whitelist of named
+    thresholds a policy change may adjust (app.policy.NAMED_THRESHOLDS) --
+    so the UI can build its controls from the real values instead of
+    hardcoding a copy of them.
+    """
+    named = {
+        name: f"{array_key}[{idx}]"
+        for name, (array_key, idx) in NAMED_THRESHOLDS.items()
+    }
+    return PolicyThresholdsResponse(default_policy=DEFAULT_POLICY, named_thresholds=named)
+
+
+@app.post("/policy-impact", response_model=PolicyImpactResponse, tags=["Policy Impact"])
+def post_policy_impact(payload: PolicyImpactRequest):
+    """
+    Phase 11 Part B: re-score the current portfolio under a changed policy
+    and draft an impact report. Pass EITHER `instruction` (plain English --
+    the LLM maps it to a threshold, then Python re-scores deterministically)
+    OR `changes` directly (a {named_threshold: value} dict, e.g. from UI
+    sliders that already know the exact number -- no LLM parsing needed).
+    This simulates only; no loan's stored tier or status is changed.
+    """
+    if payload.changes:
+        try:
+            outcome = run_policy_impact_from_changes(payload.changes, instruction=payload.instruction)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+    elif payload.instruction:
+        outcome = run_policy_impact(payload.instruction)
+    else:
+        raise HTTPException(status_code=400, detail="Provide either 'instruction' or 'changes'.")
+
+    return PolicyImpactResponse(**outcome)

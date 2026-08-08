@@ -1,5 +1,6 @@
 from fastapi.testclient import TestClient
 from app.main import app
+from scripts.build_portfolio import build
 
 client = TestClient(app)
 
@@ -63,6 +64,60 @@ def test_memo_endpoint_medium_risk_no_review():
 def test_memo_history_404_for_unknown_id():
     r = client.get("/memos/does-not-exist")
     assert r.status_code == 404
+
+
+def test_portfolio_endpoint_returns_summary_and_loans():
+    build()  # make sure the "current book" exists for this test run
+    r = client.get("/portfolio")
+    assert r.status_code == 200
+    body = r.json()
+
+    assert body["summary"]["total_loans"] == len(body["loans"])
+    assert body["summary"]["total_loans"] > 0
+    assert body["summary"]["total_exposure"] > 0
+    assert sum(body["summary"]["tier_counts"].values()) == body["summary"]["total_loans"]
+    assert set(body["summary"]["tier_counts"]) <= {"LOW", "MEDIUM", "HIGH", "CRITICAL"}
+
+    loan = body["loans"][0]
+    assert loan["tier"] in {"LOW", "MEDIUM", "HIGH", "CRITICAL"}
+    assert loan["loan_amount"] > 0
+
+
+def test_policy_thresholds_endpoint():
+    r = client.get("/policy-thresholds")
+    assert r.status_code == 200
+    body = r.json()
+    assert body["default_policy"]["dti_boundaries"] == [36.0, 43.0, 50.0]
+    assert body["default_policy"]["ltv_boundaries"] == [80.0, 90.0, 95.0]
+    assert "dti_qm_limit" in body["named_thresholds"]
+    assert "ltv_high_risk_threshold" in body["named_thresholds"]
+
+
+def test_policy_impact_endpoint_with_structured_changes():
+    # No LLM parsing needed -- exercises the deterministic simulate/summarize
+    # path directly, the same path UI sliders would use.
+    r = client.post("/policy-impact", json={"changes": {"dti_qm_limit": 40.0}})
+    assert r.status_code == 200
+    body = r.json()
+
+    assert body["policy_change"] == {"dti_qm_limit": 40.0}
+    assert len(body["results"]) > 0
+    assert body["summary"]["loans_newly_flagged"] > 0
+    # Every newly-flagged loan's DTI must sit in the (40, 43] band this
+    # specific change touched -- the deterministic proof from Phase 11 Part B.
+    newly_flagged = [r for r in body["results"] if r["newly_flagged"]]
+    assert all(40.0 < r["dti"] <= 43.0 for r in newly_flagged)
+    assert body["report"]
+
+
+def test_policy_impact_endpoint_rejects_unknown_threshold():
+    r = client.post("/policy-impact", json={"changes": {"not_a_real_threshold": 1.0}})
+    assert r.status_code == 400
+
+
+def test_policy_impact_endpoint_requires_instruction_or_changes():
+    r = client.post("/policy-impact", json={})
+    assert r.status_code == 400
 
 
 def test_memo_endpoint_critical_risk_flags_review():
