@@ -27,3 +27,6 @@ python-dotenv==1.2.2
 streamlit==1.61.1
 requests==2.34.2
 slowapi==0.1.10
+# Phase 14 Part 6: BM25 lexical retrieval, fused with ChromaDB's semantic
+# search in app/rag.py.
+rank-bm25==0.2.2
