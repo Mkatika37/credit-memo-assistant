@@ -12,6 +12,13 @@ resource "aws_ecr_repository" "app" {
     scan_on_push = true
   }
 
+  # Without this, `terraform destroy` refuses to delete a repo that still
+  # holds an image (found the hard way: a real teardown failed on exactly
+  # this). This is a demo project meant to be destroyed and redeployed
+  # repeatedly -- losing a cached image on destroy is the right tradeoff,
+  # not a real production repo you'd want this protection on.
+  force_delete = true
+
   tags = {
     Project = var.project_name
   }
