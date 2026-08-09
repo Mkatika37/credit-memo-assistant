@@ -146,6 +146,57 @@ prompt-token reduction on the common clean-application path
 itself is deliberately *not* trimmed, since that's what grounds the
 citations the guardrails and eval both check.
 
+## Security & Governance (Phase 14)
+
+Where Phase 13 made this a system you could operate, Phase 14 makes it one
+you could put in front of real requests and real reviewers. See
+`credit-memo-docs/PHASE14_HARDENING.md` for the original scope, and
+`docs/governance/` for the write-ups below.
+
+**Guardrail parity** — `POST /policy-impact` now runs the same input/output
+guardrail pipeline as `POST /memo` (Part 1); previously it was unguarded
+while `/memo` was not.
+
+**Rate limiting** — per-IP limits via `slowapi`: 60/minute default across
+the API, 10/minute on the two LLM-backed endpoints specifically (Part 2).
+In-memory and single-process; a multi-instance deployment would need a
+shared backend (e.g. Redis) for the limit to hold across instances.
+
+**Authentication** — `POST /memo` and `POST /policy-impact` require an
+`X-API-Key` header, checked with a constant-time comparison
+(`secrets.compare_digest`) and **fail-closed** if `API_KEY` isn't
+configured (Part 3). Read endpoints are unauthenticated by design — see
+Out-of-Scope Uses in `docs/governance/MODEL_CARD.md`.
+
+**Error handling & container hardening** — internal exceptions are logged
+server-side with a traceback and returned to the client as a generic
+message plus a `request_id` for correlation, never a raw stack trace
+(Part 4). The Docker image runs as a dedicated non-root user (Part 4).
+
+**Dependency hygiene** — every package in `requirements.txt` is pinned to
+an exact version extracted from a real install, not left floating
+(Part 5); pinned versions were checked against known CVEs as part of the
+Phase 14 security audit.
+
+**Hybrid retrieval + provenance** — policy retrieval fuses semantic
+(ChromaDB) and lexical (BM25) search via reciprocal rank fusion (Part 6),
+and every retrieved chunk carries a content hash so each memo's citations
+are traceable to the exact policy text version that grounded them,
+persisted in the audit trail (Part 7).
+
+**Async throughput** — the agent graph and API routes run on LangGraph's
+async API end-to-end, verified with a real concurrent-request timing test,
+not just an `async`/`await` syntax change (Part 8).
+
+**Governance documentation** — `docs/governance/MODEL_CARD.md` (intended
+use, out-of-scope uses, known limitations, accountability — framed as
+aligned with the NIST AI RMF, not "compliant with" it),
+`docs/governance/RISK_REGISTER.md` (ten identified risks with honest
+likelihood/impact and what's mitigated vs. still open), and
+`docs/governance/FAIRNESS_TEST.md` (`python -m eval.fairness` — proves,
+with real executions, that protected characteristics have no path to
+influence a score, tier, or memo) (Part 9).
+
 ## Running it
 
 ### Locally
