@@ -83,14 +83,68 @@ UI (Streamlit)  →  API (FastAPI)  →  Agent (LangGraph)
   `LLM_PROVIDER`). The only place that calls an LLM to draft memo prose.
 - **`app/nodes.py` / `app/agent.py`** — the LangGraph nodes and the graph
   itself, including the triage/investigate loop.
-- **`app/db.py`** — SQLite audit trail (LEND-007). Every drafted memo is
-  persisted (inputs, metrics, risk tier, cited policies, investigation
-  notes) and can be looked up later — this is *storage*, not something the
-  agent reasons over.
-- **`app/main.py`** — FastAPI surface (`GET /`, `GET /metrics/...`,
-  `POST /memo`, `GET /memos`, `GET /memos/{request_id}`).
-- **`frontend/app.py`** — Streamlit demo UI. Contains **no credit logic** —
-  it only calls the API and renders the response.
+- **`app/db.py`** — SQLite audit trail (LEND-007), the scored portfolio
+  (Phase 11.1), and per-request observability metrics (Phase 13 Part C) —
+  three tables, all *storage*, nothing the agent reasons over.
+- **`app/guardrails.py`** — input/output guardrails (Phase 13 Part B); see
+  "Production concerns" below.
+- **`app/observability.py`** — per-node timing, LLM token/cost tracking
+  (Phase 13 Part C); see "Production concerns" below.
+- **`app/main.py`** — FastAPI surface: `GET /`, `POST /memo`, `GET /memos`,
+  `GET /memos/{request_id}`, `GET /portfolio`, `GET /policy-thresholds`,
+  `POST /policy-impact`, `GET /metrics`, plus the deterministic
+  `GET /metrics/{loan_amount}/{property_value}/{dti}/{rate}` preview.
+- **`eval/`** — the evaluation suite (Phase 13 Part A); see "Production
+  concerns" below.
+- **`frontend/`** — the multipage Streamlit demo UI (Phase 12). Contains
+  **no credit logic** — it only calls the API and renders the response.
+
+## Production concerns (Phase 13)
+
+Three additions that push this from "demo that works" toward "system you
+could actually operate" — real, working versions of the concerns that
+matter most, not a full enterprise platform. See
+`credit-memo-docs/PHASE13_PRODUCTION_HARDENING.md` for the original scope.
+
+**Evaluation** — `eval/`, run with `python -m eval.run`. A 20-case golden
+dataset (clean, borderline-score, missing-field, and real HMDA
+evidence-discrepancy applications) scored against expected LTV/DTI/tier/
+review-flag values computed independently from `app/metrics.py`. Checks
+metric correctness, RAG policy-retrieval hit rate, citation validity (no
+hallucinated `LEND-XXX` IDs), a grounding check (every number in the memo
+must trace back to a computed fact — catches invented numbers), the
+bounded investigation-loop cap, and evidence-discrepancy handling. Citation
+validity and grounding are safety-critical and expected at 100%.
+
+**Guardrails** — `app/guardrails.py`, wired into `POST /memo`. Input
+guardrails run before the agent is invoked at all: reject malformed/
+out-of-range loan fields (negative amounts, zero income, impossible
+ratios), reject requests carrying protected-characteristic fields
+(LEND-006), block prompt-injection patterns in free-text fields. Output
+guardrails run on the drafted memo before it's ever saved or returned:
+reject hallucinated policy citations and ungrounded numbers (the same
+check the eval uses — one shared implementation, not two that could
+drift), reject protected-attribute language, and repair a missing
+human-review disclaimer by appending it verbatim (safe to auto-fix;
+citations/numbers are not, so those reject rather than guess).
+`tests/test_guardrails.py` covers all of it.
+
+**Observability** — `app/observability.py` and `GET /metrics`. Every graph
+node is timed (`stage_timings`, per node — loop nodes like `investigate`
+accumulate multiple samples per request); every LLM call's real token
+usage is captured and turned into an estimated cost. Each `POST /memo`
+response includes an `observability` block (per-stage latency, tokens,
+cost for that request); `GET /metrics` aggregates recent requests into
+per-stage p50/p95 latency, average tokens/request, and average cost/request
+— all from a `request_metrics` SQLite table, no synthetic data. The one
+demonstrated optimization: `draft_memo_node` sends the LLM only the
+computed facts a memo needs (dropping the raw `application_id` and
+uninterpreted HMDA `action_taken` code, omitting empty investigation/
+evidence keys instead of always sending `[]`) — a real, API-measured ~9%
+prompt-token reduction on the common clean-application path
+(`python -m scripts.token_optimization_demo`). The retrieved policy text
+itself is deliberately *not* trimmed, since that's what grounds the
+citations the guardrails and eval both check.
 
 ## Running it
 
@@ -112,7 +166,12 @@ pytest tests/
 
 Covers deterministic metrics (all tier boundaries + missing-value cases),
 RAG retrieval, the agentic triage/investigate/loop behavior (three
-genuinely-diverging paths), and the API surface.
+genuinely-diverging paths), the full API surface, and the guardrails layer
+(malformed/injection input rejected, hallucinated citations and ungrounded
+numbers caught, missing disclaimer repaired). Run `python -m eval.run`
+separately for the scored agent-quality report (Phase 13 Part A) — it's an
+evaluation harness against known-correct outcomes, not a pass/fail unit
+test.
 
 ### Docker
 
