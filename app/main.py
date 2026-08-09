@@ -1,4 +1,5 @@
 import json
+import logging
 import os
 import secrets
 import time
@@ -26,6 +27,14 @@ from app.llm import IMPACT_REPORT_DISCLAIMER
 from app.observability import percentile
 from app.policy import DEFAULT_POLICY, NAMED_THRESHOLDS
 from app.policy_impact import run_policy_impact, run_policy_impact_from_changes
+
+# Phase 14 Part 4: a real internal error must be logged somewhere useful
+# (with a traceback, server-side) instead of only ever being visible to
+# whoever happens to be looking at the client's response -- see
+# generate_memo's except block below for why that response itself stays
+# generic.
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+logger = logging.getLogger("credit_memo.main")
 
 app = FastAPI(
     title="AI Credit Memo Assistant",
@@ -288,8 +297,16 @@ def generate_memo(request: Request, payload: MemoRequest):
 
     try:
         result = app_graph.invoke(_build_initial_state(loan))
-    except Exception as exc:
-        raise HTTPException(status_code=500, detail=str(exc))
+    except Exception:
+        # Phase 14 Part 4: log the real error (with traceback) server-side;
+        # never return str(exc) to the client -- it could be a provider
+        # error, a stray file path, or anything else internal. request_id
+        # is safe to return and lets this specific failure be found in logs.
+        logger.exception("Unhandled error generating memo (request_id=%s)", request_id)
+        raise HTTPException(
+            status_code=500,
+            detail=f"An internal error occurred while generating the memo. Reference ID: {request_id}",
+        )
 
     duration_ms = round((time.perf_counter() - t0) * 1000, 2)
     metrics = result.get("metrics") or {}

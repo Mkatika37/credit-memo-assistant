@@ -13,6 +13,23 @@ RUN pip install --no-cache-dir -r requirements.txt
 COPY app/ ./app/
 COPY data/policies/ ./data/policies/
 
+# Phase 14 Part 4: run as a non-root user. The app writes its own SQLite DB
+# and ChromaDB persistence under ./data/ at runtime (not just the read-only
+# policies/ copied above), so this user needs to own the whole directory
+# tree, not just have it added on top afterward. --no-create-home means
+# there's no /home/appuser -- sentence-transformers otherwise tries to
+# download/cache the embedding model to ~/.cache/huggingface on first run
+# and hits a PermissionError with no home directory to write to, so HF_HOME
+# is pinned to an explicitly-owned path under /app instead.
+RUN groupadd --gid 1000 appuser \
+    && useradd --uid 1000 --gid appuser --no-create-home --shell /usr/sbin/nologin appuser \
+    && mkdir -p /app/data/chromadb /app/.cache/huggingface \
+    && chown -R appuser:appuser /app
+
+ENV HF_HOME=/app/.cache/huggingface
+
+USER appuser
+
 ENV PYTHONUNBUFFERED=1
 
 EXPOSE 8000
