@@ -34,4 +34,11 @@ ENV PYTHONUNBUFFERED=1
 
 EXPOSE 8000
 
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
+# Phase 9 (ECS): app/db.py wants one DATABASE_URL, but RDS's AWS-managed
+# master password can only be injected via ECS "secrets" as a separate
+# DB_PASSWORD env var -- Terraform itself never sees the plaintext to
+# assemble the full connection string at plan/apply time. This assembles
+# it from parts at container startup instead. A no-op locally: DB_HOST is
+# never set outside ECS, so `docker run` behaves exactly as before
+# (DATABASE_URL stays unset, app/db.py falls back to SQLite).
+CMD ["sh", "-c", "if [ -n \"$DB_HOST\" ]; then export DATABASE_URL=\"postgres://${DB_USER}:${DB_PASSWORD}@${DB_HOST}:${DB_PORT}/${DB_NAME}\"; fi; exec uvicorn app.main:app --host 0.0.0.0 --port 8000"]
