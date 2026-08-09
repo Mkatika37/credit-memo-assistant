@@ -14,3 +14,4 @@ langchain-openai
 python-dotenv
 streamlit>=1.30
 requests
+slowapi>=0.1.9

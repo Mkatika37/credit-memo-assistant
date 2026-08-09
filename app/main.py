@@ -3,10 +3,14 @@ import time
 import uuid
 from collections import Counter
 from datetime import datetime, timezone
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict
 from typing import Any, Dict, List, Optional
+from slowapi import Limiter, _rate_limit_exceeded_handler
+from slowapi.errors import RateLimitExceeded
+from slowapi.middleware import SlowAPIMiddleware
+from slowapi.util import get_remote_address
 
 from app.models import LoanApplication
 from app.agent import app_graph
@@ -27,6 +31,18 @@ app = FastAPI(
 )
 
 init_db()
+
+# Phase 14 Part 2 -- rate limiting. Per-IP, in-memory (single-process; a real
+# multi-instance deployment would need a shared backend like Redis, see
+# storage_uri). LLM-backed endpoints (POST /memo, POST /policy-impact) get
+# their own tighter @limiter.limit(...) below -- each call costs real money
+# and takes several seconds -- everything else falls back to default_limits.
+# An explicit route decorator replaces the default for that route rather
+# than stacking with it (slowapi's override_defaults=True, the default).
+limiter = Limiter(key_func=get_remote_address, default_limits=["60/minute"])
+app.state.limiter = limiter
+app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
+app.add_middleware(SlowAPIMiddleware)
 
 
 # --------------------------------------------------------------------------- #
@@ -213,7 +229,8 @@ def health_check():
 
 
 @app.post("/memo", response_model=MemoResponse, tags=["Memo"])
-def generate_memo(payload: MemoRequest):
+@limiter.limit("10/minute")
+def generate_memo(request: Request, payload: MemoRequest):
     """
     Run the full LangGraph pipeline for a single loan application and return
     the drafted credit memo plus all audit metadata.
@@ -457,7 +474,8 @@ def get_policy_thresholds():
 
 
 @app.post("/policy-impact", response_model=PolicyImpactResponse, tags=["Policy Impact"])
-def post_policy_impact(payload: PolicyImpactRequest):
+@limiter.limit("10/minute")
+def post_policy_impact(request: Request, payload: PolicyImpactRequest):
     """
     Phase 11 Part B: re-score the current portfolio under a changed policy
     and draft an impact report. Pass EITHER `instruction` (plain English --
