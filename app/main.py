@@ -157,6 +157,7 @@ class MemoHistoryItem(BaseModel):
     loop_count: int
     memo: str
     policies: List[str] = []
+    policy_provenance: List[Dict[str, Any]] = []
     investigation_notes: List[str] = []
     evidence_gathered: List[str] = []
     discrepancies: List[Dict[str, Any]] = []
@@ -232,6 +233,7 @@ def _build_initial_state(loan: LoanApplication) -> dict:
         "application": loan,
         "metrics": None,
         "policy": [],
+        "policy_provenance": [],
         "risk_score": None,
         "risk_tier": None,
         "needs_review": False,
@@ -377,6 +379,7 @@ def generate_memo(request: Request, payload: MemoRequest):
         "discrepancies": json.dumps(result.get("discrepancies", [])),
         "evidence_confidence": result.get("evidence_confidence"),
         "duration_ms": duration_ms,
+        "policy_provenance": json.dumps(result.get("policy_provenance", [])),
     })
 
     return MemoResponse(

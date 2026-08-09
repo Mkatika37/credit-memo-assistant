@@ -66,18 +66,22 @@ def compute_metrics_node(state: dict) -> dict:
 
 def retrieve_policy_node(state: dict) -> dict:
     policies = []
+    provenance = []
     p1 = retrieve_policy("LTV Loan to Value limits", k=1)
     p2 = retrieve_policy("DTI Debt to Income limits", k=1)
     p3 = retrieve_policy("Interest rate risk band", k=1)
     p4 = retrieve_policy("Risk tiers and escalation", k=1)
-    
+
     found_ids = set()
     for res in p1 + p2 + p3 + p4:
         if res['id'] not in found_ids:
             policies.append(f"[{res['id']}] {res['text']}")
+            # Phase 14 Part 7: which exact chunk version grounded this memo
+            # -- carried through review_gate_node into audit['policy_provenance'].
+            provenance.append({"id": res['id'], "chunk_hash": res.get('chunk_hash')})
             found_ids.add(res['id'])
-            
-    return {"policy": policies}
+
+    return {"policy": policies, "policy_provenance": provenance}
 
 def assess_risk_node(state: dict) -> dict:
     app = state.get("application")
@@ -433,6 +437,7 @@ def review_gate_node(state: dict) -> dict:
     audit['risk_tier'] = tier
     audit['needs_review'] = needs_review
     audit['policies'] = state.get("policy")
+    audit['policy_provenance'] = state.get("policy_provenance")
     audit['needs_investigation'] = state.get("needs_investigation")
     audit['evidence_gathered'] = state.get("evidence_gathered")
     audit['discrepancies'] = state.get("discrepancies")

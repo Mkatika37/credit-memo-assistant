@@ -12,6 +12,9 @@ class GraphState(TypedDict):
     application: LoanApplication
     metrics: Optional[dict]
     policy: List[str]
+    # Phase 14 Part 7: which exact chunk (id + SHA-256 content hash)
+    # grounded this memo's cited policies -- see app/rag.py::retrieve_policy.
+    policy_provenance: List[Dict[str, Any]]
     risk_score: Optional[float]
     risk_tier: Optional[str]
     needs_review: bool

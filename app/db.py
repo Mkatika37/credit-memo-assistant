@@ -95,6 +95,10 @@ _NEW_COLUMNS = [
     ("evidence_gathered", "TEXT"),
     ("discrepancies", "TEXT"),
     ("evidence_confidence", "REAL"),
+    # Phase 14 Part 7 (chunk hashing): which exact chunk version (id +
+    # SHA-256 content hash) grounded this memo's cited policies -- JSON
+    # list of {"id": ..., "chunk_hash": ...}.
+    ("policy_provenance", "TEXT"),
 ]
 
 # Phase 11 Part B needs loan_amount (dollar exposure) and interest_rate
@@ -133,13 +137,15 @@ def save_memo(record: Dict[str, Any]) -> None:
                 interest_rate, loan_term, debt_to_income, ltv, dti,
                 risk_score, risk_tier, needs_review, needs_investigation_triggered,
                 loop_count, memo, policies, investigation_notes,
-                evidence_gathered, discrepancies, evidence_confidence, duration_ms
+                evidence_gathered, discrepancies, evidence_confidence, duration_ms,
+                policy_provenance
             ) VALUES (
                 :request_id, :created_at, :loan_amount, :property_value, :income,
                 :interest_rate, :loan_term, :debt_to_income, :ltv, :dti,
                 :risk_score, :risk_tier, :needs_review, :needs_investigation_triggered,
                 :loop_count, :memo, :policies, :investigation_notes,
-                :evidence_gathered, :discrepancies, :evidence_confidence, :duration_ms
+                :evidence_gathered, :discrepancies, :evidence_confidence, :duration_ms,
+                :policy_provenance
             )
             """,
             record,
@@ -173,6 +179,9 @@ def _row_to_dict(row: sqlite3.Row) -> Dict[str, Any]:
     )
     d["evidence_gathered"] = (
         json.loads(d["evidence_gathered"]) if d.get("evidence_gathered") else []
+    )
+    d["policy_provenance"] = (
+        json.loads(d["policy_provenance"]) if d.get("policy_provenance") else []
     )
     d["discrepancies"] = (
         json.loads(d["discrepancies"]) if d.get("discrepancies") else []

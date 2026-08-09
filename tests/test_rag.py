@@ -1,9 +1,15 @@
+import os
+
 from app.rag import (
+    POLICIES_DIR,
+    _content_hash,
     _lexical_search,
     _reciprocal_rank_fusion,
     load_policies,
     retrieve_policy,
 )
+
+ALL_POLICY_IDS = {"LEND-001", "LEND-002", "LEND-003", "LEND-004", "LEND-005", "LEND-006", "LEND-007"}
 
 def test_rag_retrieval():
     # Ensure policies are loaded
@@ -67,3 +73,58 @@ def test_reciprocal_rank_fusion_merges_rankings():
     # ranked below the items both retrieval methods agreed on.
     assert fused_ids.index("A") < fused_ids.index("C")
     assert fused_ids.index("B") < fused_ids.index("D")
+
+
+# --------------------------------------------------------------------------- #
+# Phase 14 Part 7 -- chunk hashing (idempotent ingestion, change detection,
+# provenance)
+# --------------------------------------------------------------------------- #
+
+def test_reingesting_unchanged_content_does_not_reembed():
+    # Establish a known, fully-ingested state first (idempotent regardless
+    # of whatever ran before this test), then confirm a second call with
+    # nothing changed on disk re-embeds nothing at all -- the core
+    # guarantee PHASE14_HARDENING.md Part 7 asks for.
+    load_policies()
+    result = load_policies()
+    assert result["reembedded"] == []
+    assert set(result["unchanged"]) == ALL_POLICY_IDS
+
+
+def test_changed_content_is_detected_and_reembedded():
+    # The other half of the same mechanism: a real content change on disk
+    # must be detected and re-embed that one chunk only -- everything else
+    # stays untouched. Modifies a real policy file temporarily; restores it
+    # in `finally` regardless of outcome.
+    path = os.path.join(POLICIES_DIR, "LEND-001.txt")
+    with open(path, "r", encoding="utf-8") as f:
+        original = f.read()
+
+    try:
+        load_policies()  # clean, fully-ingested baseline
+
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(original + "\nTEST-ONLY appended line to force a content change.\n")
+
+        result = load_policies()
+        assert result["reembedded"] == ["LEND-001"]
+        assert "LEND-001" not in result["unchanged"]
+        assert "LEND-002" in result["unchanged"]  # untouched chunks stay untouched
+    finally:
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(original)
+        restore_result = load_policies()
+        # Restoring the original content is itself a change relative to
+        # what's currently stored (the modified version) -- re-embeds once
+        # more here, then settles back to a clean, stable, unchanged state.
+        assert restore_result["reembedded"] == ["LEND-001"]
+        assert load_policies()["reembedded"] == []
+
+
+def test_retrieve_policy_includes_chunk_hash_for_provenance():
+    # app/nodes.py::retrieve_policy_node uses this to record which exact
+    # chunk version grounded a memo (audit['policy_provenance']).
+    load_policies()
+    results = retrieve_policy("PMI", k=1)
+    assert results[0]["id"] == "LEND-001"
+    assert results[0]["chunk_hash"] == _content_hash(results[0]["text"])

@@ -1,10 +1,14 @@
+import hashlib
+import logging
 import os
 import re
-from typing import Dict, List, Tuple
+from typing import Any, Dict, List, Tuple
 
 import chromadb
 from chromadb.utils import embedding_functions
 from rank_bm25 import BM25Okapi
+
+logger = logging.getLogger("credit_memo.rag")
 
 # Use a persistent ChromaDB in data/chromadb
 DB_DIR = os.path.join(os.path.dirname(os.path.dirname(__file__)), "data", "chromadb")
@@ -25,6 +29,11 @@ _TOKEN_RE = re.compile(r"[a-z0-9]+")
 
 def _tokenize(text: str) -> List[str]:
     return _TOKEN_RE.findall(text.lower())
+
+
+def _content_hash(text: str) -> str:
+    """SHA-256 of a chunk's exact content -- see load_policies() and retrieve_policy()."""
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
 def _read_policy_documents() -> Dict[str, str]:
@@ -50,21 +59,63 @@ _BM25_IDS: List[str] = []
 _bm25_index = None
 
 
-def load_policies() -> None:
+def load_policies() -> Dict[str, List[str]]:
     """
     (Re)load every policy document into both retrieval paths: the ChromaDB
-    collection (semantic) and the BM25 index (lexical). Called once at
-    import time below, and safe to call again (e.g. after editing
-    data/policies/) -- both indexes are fully rebuilt from disk each time.
+    collection (semantic) and the BM25 index (lexical).
+
+    Phase 14 Part 7 (chunk hashing): each chunk's SHA-256 content hash is
+    stored alongside it in ChromaDB as metadata, co-located with the
+    embedding it describes so the two can never drift apart (if the
+    ChromaDB data is ever wiped, the hash goes with it, correctly forcing a
+    full re-embed next time). Before re-embedding, the previously-stored
+    hash for each chunk (if any) is compared against its current content --
+    unchanged chunks are skipped entirely (idempotent ingestion: no
+    embedding-model inference for content that hasn't changed), while new
+    or changed chunks are re-embedded and their stored hash updated (change
+    detection). The BM25 index is always fully rebuilt regardless, since
+    its term statistics depend on the whole corpus, not any single chunk,
+    and rebuilding it costs nothing (no neural inference involved).
+
+    Returns {'reembedded': [chunk ids...], 'unchanged': [chunk ids...]} so
+    callers (and tests) can observe idempotent ingestion directly.
     """
     global _POLICY_DOCS, _BM25_IDS, _bm25_index
     _POLICY_DOCS = _read_policy_documents()
 
+    reembedded: List[str] = []
+    unchanged: List[str] = []
+
     if _POLICY_DOCS:
-        collection.upsert(documents=list(_POLICY_DOCS.values()), ids=list(_POLICY_DOCS.keys()))
+        chunk_ids = list(_POLICY_DOCS.keys())
+        current_hashes = {cid: _content_hash(_POLICY_DOCS[cid]) for cid in chunk_ids}
+
+        existing = collection.get(ids=chunk_ids, include=["metadatas"])
+        stored_hashes = {
+            cid: (meta or {}).get("content_hash")
+            for cid, meta in zip(existing["ids"], existing["metadatas"])
+        }
+
+        to_embed_ids: List[str] = []
+        to_embed_docs: List[str] = []
+        to_embed_meta: List[Dict[str, Any]] = []
+        for cid in chunk_ids:
+            if stored_hashes.get(cid) == current_hashes[cid]:
+                unchanged.append(cid)
+                continue
+            reembedded.append(cid)
+            to_embed_ids.append(cid)
+            to_embed_docs.append(_POLICY_DOCS[cid])
+            to_embed_meta.append({"content_hash": current_hashes[cid]})
+
+        if to_embed_ids:
+            collection.upsert(documents=to_embed_docs, ids=to_embed_ids, metadatas=to_embed_meta)
+            logger.info("policy chunks re-embedded (new or changed content): %s", to_embed_ids)
 
     _BM25_IDS = list(_POLICY_DOCS.keys())
     _bm25_index = BM25Okapi([_tokenize(_POLICY_DOCS[pid]) for pid in _BM25_IDS]) if _BM25_IDS else None
+
+    return {"reembedded": reembedded, "unchanged": unchanged}
 
 
 # Initialize policies on load
@@ -121,18 +172,26 @@ def retrieve_policy(query: str, k: int = 2) -> list[dict]:
     """
     Hybrid retrieval (Phase 14 Part 6): combines ChromaDB semantic search
     with BM25 lexical search over the same corpus, merged via Reciprocal
-    Rank Fusion. Interface unchanged from the semantic-only version:
-    returns [{'id': ..., 'text': ..., 'score': ...}, ...], best first --
-    'score' is now the fused RRF score (higher = better) rather than
-    ChromaDB's raw distance, but nothing downstream reads its scale, only
-    'id' and 'text' (app/nodes.py::retrieve_policy_node).
+    Rank Fusion. Returns [{'id', 'text', 'score', 'chunk_hash'}, ...], best
+    first -- 'score' is the fused RRF score (higher = better) rather than
+    ChromaDB's raw distance, and 'chunk_hash' (Phase 14 Part 7) is the
+    SHA-256 of the exact chunk text returned, letting a caller record
+    provenance: which specific version of a policy chunk grounded a given
+    memo (see app/nodes.py::retrieve_policy_node's policy_provenance).
+    Nothing downstream reads 'score's scale, only 'id'/'text'/'chunk_hash'.
     """
     candidates = max(k, FUSION_CANDIDATES)
     semantic_ids = _semantic_search(query, candidates)
     lexical_ids = _lexical_search(query, candidates)
     fused = _reciprocal_rank_fusion([semantic_ids, lexical_ids])[:k]
 
-    return [
-        {"id": doc_id, "text": _POLICY_DOCS.get(doc_id, ""), "score": round(score, 6)}
-        for doc_id, score in fused
-    ]
+    out = []
+    for doc_id, score in fused:
+        text = _POLICY_DOCS.get(doc_id, "")
+        out.append({
+            "id": doc_id,
+            "text": text,
+            "score": round(score, 6),
+            "chunk_hash": _content_hash(text),
+        })
+    return out

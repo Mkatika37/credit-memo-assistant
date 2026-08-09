@@ -51,6 +51,14 @@ def test_memo_endpoint_medium_risk_no_review():
     assert body["audit"]["policies"]
     assert any("LEND-" in p for p in body["audit"]["policies"])
 
+    # Phase 14 Part 7: which exact chunk version (id + SHA-256 content hash)
+    # grounded each cited policy -- one provenance entry per cited policy ID.
+    provenance = body["audit"]["policy_provenance"]
+    assert provenance
+    cited_ids = {policy_str.split("]")[0].lstrip("[") for policy_str in body["audit"]["policies"]}
+    assert {p["id"] for p in provenance} == cited_ids
+    assert all(len(p["chunk_hash"]) == 64 for p in provenance)  # SHA-256 hex digest
+
     # The audit trail (LEND-007): this memo must be reconstructable afterward.
     request_id = body["request_id"]
     hist = client.get(f"/memos/{request_id}")
@@ -60,6 +68,7 @@ def test_memo_endpoint_medium_risk_no_review():
     assert record["risk_tier"] == "MEDIUM"
     assert record["memo"] == body["memo"]
     assert record["policies"] == body["audit"]["policies"]
+    assert record["policy_provenance"] == provenance
 
     listing = client.get("/memos", params={"limit": 5})
     assert listing.status_code == 200
