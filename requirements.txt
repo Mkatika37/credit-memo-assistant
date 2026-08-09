@@ -1,17 +1,29 @@
-fastapi>=0.100
-uvicorn>=0.23
-pydantic>=2.0
-langgraph>=0.0.10
-langchain>=0.1
-chromadb>=0.4
-sentence-transformers>=2.2
-fastmcp>=0.1
-pandas>=2.0
-pytest>=7.0
-httpx
-langchain-anthropic
-langchain-openai
-python-dotenv
-streamlit>=1.30
-requests
-slowapi>=0.1.9
+# Phase 14 Part 5: exact-pinned (== not >=). This file IS the lockfile for
+# this project -- there's no separate poetry.lock/uv.lock, so exact pins
+# here are what make `pip install -r requirements.txt` reproducible.
+# Versions below are a real, verified-working combination: freshly resolved
+# from PyPI during a from-scratch Docker build, then re-installed into the
+# local dev environment and run against the full test suite (see the Phase
+# 14 Part 5 commit for results) before being pinned here.
+fastapi==0.141.1
+uvicorn==0.52.1
+pydantic==2.13.4
+langgraph==1.2.10
+langchain==1.3.14
+# CVE-2026-45829 (CVSS 10.0, "ChromaToast"): pre-auth RCE in chromadb's own
+# bundled FastAPI server, versions 1.0.0-1.5.8. This project never runs
+# that server (app/rag.py only ever uses the embedded PersistentClient), so
+# the vulnerable surface was never exposed -- upgraded anyway as cheap
+# defense-in-depth. 1.5.9 is the current latest release on PyPI.
+chromadb==1.5.9
+sentence-transformers==5.7.0
+fastmcp==3.4.6
+pandas==3.0.5
+pytest==9.1.1
+httpx==0.28.1
+langchain-anthropic==1.5.4
+langchain-openai==1.4.2
+python-dotenv==1.2.2
+streamlit==1.61.1
+requests==2.34.2
+slowapi==0.1.10
