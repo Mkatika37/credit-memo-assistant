@@ -22,9 +22,13 @@ limit without burning real LLM calls.
 
 from fastapi.testclient import TestClient
 
+from conftest import AUTH_HEADERS
 from app.main import app, limiter
 
-client = TestClient(app)
+# Phase 14 Part 3: POST /memo and POST /policy-impact require a valid
+# X-API-Key now; pre-authenticated so this file keeps testing rate limiting
+# specifically, not auth (that's tests/test_auth.py).
+client = TestClient(app, headers=AUTH_HEADERS)
 
 REJECTED_MEMO_PAYLOAD = {"loan_amount": -1.0}
 REJECTED_POLICY_IMPACT_PAYLOAD = {"changes": {"dti_qm_limit": 1_000_000.0}}

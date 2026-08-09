@@ -9,6 +9,7 @@ plus one end-to-end check that a malformed request is rejected by the real
 
 from fastapi.testclient import TestClient
 
+from conftest import AUTH_HEADERS
 from app.guardrails import (
     MEMO_DISCLAIMER,
     validate_input,
@@ -18,7 +19,10 @@ from app.guardrails import (
 from app.llm import IMPACT_REPORT_DISCLAIMER
 from app.main import app
 
-client = TestClient(app)
+# Phase 14 Part 3: POST /memo and POST /policy-impact require a valid
+# X-API-Key now; auth itself is covered in tests/test_auth.py, so this
+# client is pre-authenticated to keep exercising the guardrails specifically.
+client = TestClient(app, headers=AUTH_HEADERS)
 
 VALID_APPLICATION = {
     "application_id": "EVAL-001",

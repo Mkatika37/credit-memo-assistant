@@ -1,8 +1,13 @@
 from fastapi.testclient import TestClient
+from conftest import AUTH_HEADERS
 from app.main import app
 from scripts.build_portfolio import build
 
-client = TestClient(app)
+# Phase 14 Part 3: POST /memo and POST /policy-impact require a valid
+# X-API-Key now; auth-specific behavior (missing/invalid key) is covered in
+# tests/test_auth.py -- everything here uses a valid key so it keeps
+# exercising what it always exercised.
+client = TestClient(app, headers=AUTH_HEADERS)
 
 
 def test_health_check():

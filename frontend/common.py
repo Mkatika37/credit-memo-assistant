@@ -12,8 +12,19 @@ import os
 
 import requests
 import streamlit as st
+from dotenv import load_dotenv
+
+# The Streamlit process is separate from the FastAPI backend and never
+# otherwise loads .env (only app/llm.py did, as a side effect of the
+# backend importing it) -- without this, API_KEY below would always read
+# as empty and every POST /memo / POST /policy-impact call from the UI
+# would go out unauthenticated and get rejected.
+load_dotenv()
 
 API_URL = os.getenv("API_URL", "http://localhost:8000")
+# Phase 14 Part 3: POST /memo and POST /policy-impact require this header
+# server-side now. Read from the same env var the backend checks against.
+API_KEY = os.getenv("API_KEY", "")
 
 # Fixed status palette (mode-invariant -- same hex in light and dark).
 STATUS_HEX = {
@@ -142,7 +153,8 @@ def api_get(path: str, **kwargs):
 
 
 def api_post(path: str, json_body: dict, timeout: int = 60):
-    resp = requests.post(f"{API_URL}{path}", json=json_body, timeout=timeout)
+    headers = {"X-API-Key": API_KEY} if API_KEY else {}
+    resp = requests.post(f"{API_URL}{path}", json=json_body, headers=headers, timeout=timeout)
     resp.raise_for_status()
     return resp.json()
 

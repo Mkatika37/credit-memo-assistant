@@ -1,10 +1,13 @@
 import json
+import os
+import secrets
 import time
 import uuid
 from collections import Counter
 from datetime import datetime, timezone
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
+from fastapi.security import APIKeyHeader
 from pydantic import BaseModel, ConfigDict
 from typing import Any, Dict, List, Optional
 from slowapi import Limiter, _rate_limit_exceeded_handler
@@ -43,6 +46,27 @@ limiter = Limiter(key_func=get_remote_address, default_limits=["60/minute"])
 app.state.limiter = limiter
 app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
 app.add_middleware(SlowAPIMiddleware)
+
+# Phase 14 Part 3 -- simple API-key auth, protecting the same two LLM-backed
+# endpoints as the guardrails (Part 1) and the tight rate limit (Part 2):
+# each call there costs real money, so each needs a real key, not just an
+# open connection. The key comes from the API_KEY env var (never hardcoded,
+# same convention as the LLM provider keys in app/llm.py) and is checked
+# with a constant-time comparison so response timing can't leak how much of
+# a guess was correct. Read-only/deterministic endpoints (GET /portfolio,
+# GET /metrics, etc.) are intentionally left open -- only the two LLM
+# endpoints are in scope per PHASE14_HARDENING.md Part 3.
+_api_key_header = APIKeyHeader(name="X-API-Key", auto_error=False)
+
+
+def require_api_key(provided_key: Optional[str] = Depends(_api_key_header)) -> None:
+    expected_key = os.getenv("API_KEY")
+    if not expected_key:
+        # Fail closed: an unconfigured server should reject every request to
+        # a protected endpoint, not silently run unauthenticated.
+        raise HTTPException(status_code=401, detail="API key auth is not configured on this server.")
+    if not provided_key or not secrets.compare_digest(provided_key, expected_key):
+        raise HTTPException(status_code=401, detail="Missing or invalid API key.")
 
 
 # --------------------------------------------------------------------------- #
@@ -228,7 +252,7 @@ def health_check():
     return {"status": "ok", "service": "credit-memo-assistant"}
 
 
-@app.post("/memo", response_model=MemoResponse, tags=["Memo"])
+@app.post("/memo", response_model=MemoResponse, tags=["Memo"], dependencies=[Depends(require_api_key)])
 @limiter.limit("10/minute")
 def generate_memo(request: Request, payload: MemoRequest):
     """
@@ -473,7 +497,7 @@ def get_policy_thresholds():
     return PolicyThresholdsResponse(default_policy=DEFAULT_POLICY, named_thresholds=named)
 
 
-@app.post("/policy-impact", response_model=PolicyImpactResponse, tags=["Policy Impact"])
+@app.post("/policy-impact", response_model=PolicyImpactResponse, tags=["Policy Impact"], dependencies=[Depends(require_api_key)])
 @limiter.limit("10/minute")
 def post_policy_impact(request: Request, payload: PolicyImpactRequest):
     """
