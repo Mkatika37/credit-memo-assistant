@@ -14,7 +14,8 @@ from app.db import (
     init_db, save_memo, get_memo, list_memos, get_portfolio,
     save_request_metrics, list_request_metrics,
 )
-from app.guardrails import validate_input, validate_output
+from app.guardrails import validate_input, validate_output, validate_policy_impact_input
+from app.llm import IMPACT_REPORT_DISCLAIMER
 from app.observability import percentile
 from app.policy import DEFAULT_POLICY, NAMED_THRESHOLDS
 from app.policy_impact import run_policy_impact, run_policy_impact_from_changes
@@ -142,6 +143,11 @@ class PolicyThresholdsResponse(BaseModel):
 
 
 class PolicyImpactRequest(BaseModel):
+    # extra="allow" for the same reason as MemoRequest -- so the input
+    # guardrail can see (and reject) a protected-characteristic field a
+    # client sends outside this schema, instead of Pydantic dropping it.
+    model_config = ConfigDict(extra="allow")
+
     instruction: Optional[str] = None
     changes: Optional[Dict[str, float]] = None
 
@@ -460,6 +466,12 @@ def post_policy_impact(payload: PolicyImpactRequest):
     sliders that already know the exact number -- no LLM parsing needed).
     This simulates only; no loan's stored tier or status is changed.
     """
+    input_check = validate_policy_impact_input(payload.model_dump())
+    if not input_check.passed:
+        raise HTTPException(status_code=400, detail={
+            "guardrail": "input", "violations": input_check.violations,
+        })
+
     if payload.changes:
         try:
             outcome = run_policy_impact_from_changes(payload.changes, instruction=payload.instruction)
@@ -469,5 +481,19 @@ def post_policy_impact(payload: PolicyImpactRequest):
         outcome = run_policy_impact(payload.instruction)
     else:
         raise HTTPException(status_code=400, detail="Provide either 'instruction' or 'changes'.")
+
+    output_facts = {
+        "instruction": outcome.get("instruction"),
+        "policy_change": outcome.get("policy_change"),
+        "summary": outcome.get("summary"),
+    }
+    output_check = validate_output(
+        outcome.get("report", "") or "", output_facts, disclaimer=IMPACT_REPORT_DISCLAIMER,
+    )
+    if not output_check.passed:
+        raise HTTPException(status_code=500, detail={
+            "guardrail": "output", "violations": output_check.violations,
+        })
+    outcome["report"] = output_check.repaired_text
 
     return PolicyImpactResponse(**outcome)

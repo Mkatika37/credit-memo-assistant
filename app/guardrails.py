@@ -14,6 +14,7 @@ code, not two implementations that could drift apart.
 """
 
 import logging
+import math
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -244,18 +245,105 @@ def validate_input(application: Dict[str, Any]) -> GuardrailResult:
 
 
 # --------------------------------------------------------------------------- #
+# Input guardrails -- /policy-impact
+#
+# Phase 14 Part 1: the security audit found POST /policy-impact never called
+# an input guardrail at all, unlike POST /memo. Its payload has a different
+# shape (a free-text `instruction` plus a `changes` threshold dict, not a
+# loan application), so the loan-specific numeric-bounds check above doesn't
+# apply -- but the same protected-characteristic and prompt-injection
+# screening does, applied to this endpoint's own fields.
+# --------------------------------------------------------------------------- #
+
+MAX_INSTRUCTION_LENGTH = 500
+# Named policy thresholds are percentages/rate points in practice (see
+# app.policy.NAMED_THRESHOLDS); this is a generous sanity ceiling to catch
+# obviously-bogus input (NaN, 1e20, ...), not a business-rule check -- that
+# stays app.policy.apply_named_changes's job (unknown names, ordering).
+MAX_THRESHOLD_MAGNITUDE = 1000.0
+
+
+def _check_policy_impact_injection(payload: Dict[str, Any]) -> List[str]:
+    violations = []
+    instruction = payload.get("instruction")
+    if not isinstance(instruction, str):
+        return violations
+    if len(instruction) > MAX_INSTRUCTION_LENGTH:
+        violations.append(f"instruction is unexpectedly long ({len(instruction)} chars)")
+        return violations
+    lowered = instruction.lower()
+    for pattern in PROMPT_INJECTION_PATTERNS:
+        if re.search(pattern, lowered):
+            violations.append("instruction contains a suspected prompt-injection pattern")
+            break
+    return violations
+
+
+def _check_policy_impact_protected_content(payload: Dict[str, Any]) -> List[str]:
+    violations = []
+    instruction = payload.get("instruction")
+    if not isinstance(instruction, str):
+        return violations
+    lowered = instruction.lower()
+    for pattern in PROTECTED_CHARACTERISTIC_TERMS:
+        if re.search(pattern, lowered):
+            violations.append("instruction appears to reference a protected characteristic (LEND-006)")
+            break
+    return violations
+
+
+def _check_changes_bounds(payload: Dict[str, Any]) -> List[str]:
+    violations = []
+    changes = payload.get("changes")
+    if not isinstance(changes, dict):
+        return violations
+    for name, value in changes.items():
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            violations.append(f"policy change '{name}' must be a number")
+        elif not math.isfinite(value):
+            violations.append(f"policy change '{name}' must be a finite number")
+        elif abs(value) > MAX_THRESHOLD_MAGNITUDE:
+            violations.append(f"policy change '{name}' exceeds the maximum sane bound ({MAX_THRESHOLD_MAGNITUDE})")
+    return violations
+
+
+def validate_policy_impact_input(payload: Dict[str, Any]) -> GuardrailResult:
+    """
+    Run before POST /policy-impact does anything -- the same protected-
+    characteristic and prompt-injection screening validate_input gives
+    POST /memo, applied to this endpoint's own shape. `payload` should be
+    the raw request dict (PolicyImpactRequest also needs extra="allow" for
+    the field-name check to see undeclared keys, same as MemoRequest).
+    """
+    violations: List[str] = []
+    violations += _check_protected_fields(payload)
+    violations += _check_policy_impact_protected_content(payload)
+    violations += _check_policy_impact_injection(payload)
+    violations += _check_changes_bounds(payload)
+
+    result = GuardrailResult(passed=not violations, violations=violations)
+    if violations:
+        logger.warning("policy-impact input guardrail rejected request: %s", violations)
+    return result
+
+
+# --------------------------------------------------------------------------- #
 # Output guardrails
 # --------------------------------------------------------------------------- #
 
-def _ensure_disclaimer(memo: str) -> str:
-    if MEMO_DISCLAIMER in memo:
+def _ensure_disclaimer(memo: str, disclaimer: str) -> str:
+    if disclaimer in memo:
         return memo
-    return f"{memo}\n\n{MEMO_DISCLAIMER}"
+    return f"{memo}\n\n{disclaimer}"
 
 
-def validate_output(memo: str, facts: dict) -> GuardrailResult:
+def validate_output(memo: str, facts: dict, disclaimer: str = MEMO_DISCLAIMER) -> GuardrailResult:
     """
-    Run on the drafted memo before it is ever returned. Citation and
+    Run on any LLM-drafted text before it is ever returned -- POST /memo's
+    credit memo and POST /policy-impact's report both go through this
+    (Phase 14 Part 1), each passing its own correct disclaimer text (memos
+    and impact reports carry different, already-established disclaimers;
+    see MEMO_DISCLAIMER and app.llm.IMPACT_REPORT_DISCLAIMER). Citation and
     grounding failures are rejected outright -- there's no safe way to
     guess what the LLM meant to cite or compute, so we never silently
     rewrite an invented figure. A missing disclaimer is always safe to
@@ -278,11 +366,11 @@ def validate_output(memo: str, facts: dict) -> GuardrailResult:
             violations.append("memo appears to reference a protected characteristic (LEND-006)")
             break
 
-    repaired = _ensure_disclaimer(memo)
+    repaired = _ensure_disclaimer(memo, disclaimer)
 
     result = GuardrailResult(passed=not violations, violations=violations, repaired_text=repaired)
     if violations:
         logger.warning("output guardrail rejected memo: %s", violations)
     elif repaired != memo:
-        logger.info("output guardrail repaired memo: appended missing human-review disclaimer")
+        logger.info("output guardrail repaired memo: appended missing disclaimer")
     return result
