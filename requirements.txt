@@ -30,3 +30,8 @@ slowapi==0.1.10
 # Phase 14 Part 6: BM25 lexical retrieval, fused with ChromaDB's semantic
 # search in app/rag.py.
 rank-bm25==0.2.2
+# Phase 9: RDS Postgres driver. Only imported (app/db.py) when DATABASE_URL
+# is set -- local dev/Docker/tests never set it, so this stays unused
+# there, but it must still be installed for the import to succeed if it
+# ever is.
+psycopg2-binary==2.9.12

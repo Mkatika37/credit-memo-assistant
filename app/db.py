@@ -1,10 +1,16 @@
 """
-SQLite persistence for the credit-memo audit trail (LEND-007: every drafted
+Persistence for the credit-memo audit trail (LEND-007: every drafted
 memo must record the computed metrics, the policies applied, the risk tier,
 and whether the case was escalated, so it can be reconstructed later).
 
 This module only stores what the graph already computed — it does not
 compute or alter anything itself.
+
+Backend: SQLite by default (DB_PATH). If DATABASE_URL is set (a Postgres
+connection string -- RDS, in the Phase 9 AWS deployment), that takes over
+instead: same schema, same public functions, a different driver and SQL
+dialect underneath. Local dev, Docker, and the test suite never set
+DATABASE_URL, so their behavior is byte-for-byte unchanged.
 """
 
 import json
@@ -14,7 +20,11 @@ from contextlib import contextmanager
 from typing import Any, Dict, List, Optional
 
 DB_PATH = os.getenv("DB_PATH", "./data/credit_memo.db")
+DATABASE_URL = os.getenv("DATABASE_URL", "")
+_IS_POSTGRES = DATABASE_URL.startswith("postgres")
 
+# REAL/TEXT/INTEGER are valid column types in both SQLite and Postgres, so
+# these three schemas need no per-backend variant.
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS memos (
     request_id TEXT PRIMARY KEY,
@@ -78,17 +88,82 @@ CREATE TABLE IF NOT EXISTS request_metrics (
 )
 """
 
+_MEMO_COLUMNS = [
+    "request_id", "created_at", "loan_amount", "property_value", "income",
+    "interest_rate", "loan_term", "debt_to_income", "ltv", "dti",
+    "risk_score", "risk_tier", "needs_review", "needs_investigation_triggered",
+    "loop_count", "memo", "policies", "investigation_notes",
+    "evidence_gathered", "discrepancies", "evidence_confidence", "duration_ms",
+    "policy_provenance",
+]
+
+_PORTFOLIO_COLUMNS = [
+    "application_id", "ltv", "dti", "risk_score", "tier", "current_status",
+    "loan_amount", "interest_rate",
+]
+
+_REQUEST_METRICS_COLUMNS = [
+    "request_id", "created_at", "endpoint", "total_ms", "stage_ms",
+    "prompt_tokens", "completion_tokens", "total_tokens",
+    "estimated_cost_usd", "llm_calls",
+]
+
 
 @contextmanager
 def _connect():
-    os.makedirs(os.path.dirname(DB_PATH) or ".", exist_ok=True)
-    conn = sqlite3.connect(DB_PATH, check_same_thread=False)
-    conn.row_factory = sqlite3.Row
-    try:
-        yield conn
-        conn.commit()
-    finally:
-        conn.close()
+    if _IS_POSTGRES:
+        import psycopg2
+        import psycopg2.extras
+
+        conn = psycopg2.connect(DATABASE_URL, cursor_factory=psycopg2.extras.RealDictCursor)
+        try:
+            yield conn
+            conn.commit()
+        finally:
+            conn.close()
+    else:
+        os.makedirs(os.path.dirname(DB_PATH) or ".", exist_ok=True)
+        conn = sqlite3.connect(DB_PATH, check_same_thread=False)
+        conn.row_factory = sqlite3.Row
+        try:
+            yield conn
+            conn.commit()
+        finally:
+            conn.close()
+
+
+def _placeholder() -> str:
+    return "%s" if _IS_POSTGRES else "?"
+
+
+def _upsert_sql(table: str, pk: str, columns: List[str]) -> str:
+    """
+    SQLite has no ON CONFLICT-based upsert story as simple as INSERT OR
+    REPLACE; Postgres has no INSERT OR REPLACE. Building both from one
+    column list keeps a 22-column table (memos) from needing two
+    hand-maintained copies that could silently drift apart.
+    """
+    col_list = ", ".join(columns)
+    if _IS_POSTGRES:
+        values = ", ".join(f"%({c})s" for c in columns)
+        updates = ", ".join(f"{c} = EXCLUDED.{c}" for c in columns if c != pk)
+        return (
+            f"INSERT INTO {table} ({col_list}) VALUES ({values}) "
+            f"ON CONFLICT ({pk}) DO UPDATE SET {updates}"
+        )
+    values = ", ".join(f":{c}" for c in columns)
+    return f"INSERT OR REPLACE INTO {table} ({col_list}) VALUES ({values})"
+
+
+def _existing_columns(cur, table: str) -> set:
+    if _IS_POSTGRES:
+        cur.execute(
+            "SELECT column_name FROM information_schema.columns WHERE table_name = %s",
+            (table,),
+        )
+        return {row["column_name"] for row in cur.fetchall()}
+    cur.execute(f"PRAGMA table_info({table})")
+    return {row["name"] for row in cur.fetchall()}
 
 
 _NEW_COLUMNS = [
@@ -112,64 +187,53 @@ _NEW_PORTFOLIO_COLUMNS = [
 
 def init_db() -> None:
     with _connect() as conn:
-        conn.execute(SCHEMA)
-        conn.execute(PORTFOLIO_SCHEMA)
-        conn.execute(REQUEST_METRICS_SCHEMA)
+        cur = conn.cursor()
+        cur.execute(SCHEMA)
+        cur.execute(PORTFOLIO_SCHEMA)
+        cur.execute(REQUEST_METRICS_SCHEMA)
+
         # Migrate DBs created before Phase 10.3 added these columns.
-        existing = {row["name"] for row in conn.execute("PRAGMA table_info(memos)")}
+        existing = _existing_columns(cur, "memos")
         for name, coltype in _NEW_COLUMNS:
             if name not in existing:
-                conn.execute(f"ALTER TABLE memos ADD COLUMN {name} {coltype}")
+                cur.execute(f"ALTER TABLE memos ADD COLUMN {name} {coltype}")
 
         # Migrate portfolio DBs created before Phase 11 Part B added these.
-        existing_portfolio = {row["name"] for row in conn.execute("PRAGMA table_info(portfolio)")}
+        existing_portfolio = _existing_columns(cur, "portfolio")
         for name, coltype in _NEW_PORTFOLIO_COLUMNS:
             if name not in existing_portfolio:
-                conn.execute(f"ALTER TABLE portfolio ADD COLUMN {name} {coltype}")
+                cur.execute(f"ALTER TABLE portfolio ADD COLUMN {name} {coltype}")
 
 
 def save_memo(record: Dict[str, Any]) -> None:
     with _connect() as conn:
-        conn.execute(
-            """
-            INSERT OR REPLACE INTO memos (
-                request_id, created_at, loan_amount, property_value, income,
-                interest_rate, loan_term, debt_to_income, ltv, dti,
-                risk_score, risk_tier, needs_review, needs_investigation_triggered,
-                loop_count, memo, policies, investigation_notes,
-                evidence_gathered, discrepancies, evidence_confidence, duration_ms,
-                policy_provenance
-            ) VALUES (
-                :request_id, :created_at, :loan_amount, :property_value, :income,
-                :interest_rate, :loan_term, :debt_to_income, :ltv, :dti,
-                :risk_score, :risk_tier, :needs_review, :needs_investigation_triggered,
-                :loop_count, :memo, :policies, :investigation_notes,
-                :evidence_gathered, :discrepancies, :evidence_confidence, :duration_ms,
-                :policy_provenance
-            )
-            """,
-            record,
-        )
+        cur = conn.cursor()
+        cur.execute(_upsert_sql("memos", "request_id", _MEMO_COLUMNS), record)
 
 
 def get_memo(request_id: str) -> Optional[Dict[str, Any]]:
     with _connect() as conn:
-        row = conn.execute(
-            "SELECT * FROM memos WHERE request_id = ?", (request_id,)
-        ).fetchone()
+        cur = conn.cursor()
+        cur.execute(
+            f"SELECT * FROM memos WHERE request_id = {_placeholder()}", (request_id,)
+        )
+        row = cur.fetchone()
         return _row_to_dict(row) if row else None
 
 
 def list_memos(limit: int = 50, offset: int = 0) -> List[Dict[str, Any]]:
     with _connect() as conn:
-        rows = conn.execute(
-            "SELECT * FROM memos ORDER BY created_at DESC LIMIT ? OFFSET ?",
+        cur = conn.cursor()
+        ph = _placeholder()
+        cur.execute(
+            f"SELECT * FROM memos ORDER BY created_at DESC LIMIT {ph} OFFSET {ph}",
             (limit, offset),
-        ).fetchall()
+        )
+        rows = cur.fetchall()
         return [_row_to_dict(r) for r in rows]
 
 
-def _row_to_dict(row: sqlite3.Row) -> Dict[str, Any]:
+def _row_to_dict(row: Any) -> Dict[str, Any]:
     d = dict(row)
     d["needs_review"] = bool(d["needs_review"])
     d["needs_investigation_triggered"] = bool(d["needs_investigation_triggered"])
@@ -192,51 +256,31 @@ def _row_to_dict(row: sqlite3.Row) -> Dict[str, Any]:
 def save_portfolio_entries(entries: List[Dict[str, Any]]) -> None:
     """Bulk upsert scored loans into the portfolio (Phase 11.1)."""
     with _connect() as conn:
-        conn.executemany(
-            """
-            INSERT OR REPLACE INTO portfolio (
-                application_id, ltv, dti, risk_score, tier, current_status,
-                loan_amount, interest_rate
-            ) VALUES (
-                :application_id, :ltv, :dti, :risk_score, :tier, :current_status,
-                :loan_amount, :interest_rate
-            )
-            """,
-            entries,
-        )
+        cur = conn.cursor()
+        cur.executemany(_upsert_sql("portfolio", "application_id", _PORTFOLIO_COLUMNS), entries)
 
 
 def get_portfolio() -> List[Dict[str, Any]]:
     with _connect() as conn:
-        rows = conn.execute(
-            "SELECT * FROM portfolio ORDER BY application_id"
-        ).fetchall()
+        cur = conn.cursor()
+        cur.execute("SELECT * FROM portfolio ORDER BY application_id")
+        rows = cur.fetchall()
         return [dict(r) for r in rows]
 
 
 def save_request_metrics(record: Dict[str, Any]) -> None:
     """Phase 13 Part C: one row of timing/token/cost data per API request."""
     with _connect() as conn:
-        conn.execute(
-            """
-            INSERT OR REPLACE INTO request_metrics (
-                request_id, created_at, endpoint, total_ms, stage_ms,
-                prompt_tokens, completion_tokens, total_tokens,
-                estimated_cost_usd, llm_calls
-            ) VALUES (
-                :request_id, :created_at, :endpoint, :total_ms, :stage_ms,
-                :prompt_tokens, :completion_tokens, :total_tokens,
-                :estimated_cost_usd, :llm_calls
-            )
-            """,
-            record,
-        )
+        cur = conn.cursor()
+        cur.execute(_upsert_sql("request_metrics", "request_id", _REQUEST_METRICS_COLUMNS), record)
 
 
 def list_request_metrics(limit: int = 200) -> List[Dict[str, Any]]:
     with _connect() as conn:
-        rows = conn.execute(
-            "SELECT * FROM request_metrics ORDER BY created_at DESC LIMIT ?",
+        cur = conn.cursor()
+        cur.execute(
+            f"SELECT * FROM request_metrics ORDER BY created_at DESC LIMIT {_placeholder()}",
             (limit,),
-        ).fetchall()
+        )
+        rows = cur.fetchall()
         return [dict(r) for r in rows]

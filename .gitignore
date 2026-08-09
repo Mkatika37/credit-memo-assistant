@@ -22,3 +22,13 @@ venv/
 
 # Local Claude Code settings
 .claude/settings.local.json
+
+# Terraform
+infra/**/.terraform/
+infra/**/*.tfstate
+infra/**/*.tfstate.*
+infra/**/terraform.tfvars
+infra/**/*.tfplan
+infra/**/crash.log
+infra/**/override.tf
+infra/**/override.tf.json
