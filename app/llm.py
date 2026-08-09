@@ -43,10 +43,14 @@ def get_llm():
     else:
         raise ValueError(f"Unsupported LLM provider: {provider}")
 
-def draft_memo(facts: dict) -> str:
+def draft_memo(facts: dict):
     """
     Drafts a credit memo using the configured LLM.
     `facts` should contain metrics, risk_tier, and relevant policies.
+
+    Returns (memo_text, raw_response) -- the raw AIMessage is returned
+    alongside the text so callers can pull real token usage off it
+    (app.observability.record_llm_call) without a second API call.
     """
     llm = get_llm()
 
@@ -59,7 +63,7 @@ def draft_memo(facts: dict) -> str:
     ]
 
     response = llm.invoke(messages)
-    return response.content.strip()
+    return response.content.strip(), response
 
 
 IMPACT_REPORT_SYSTEM_PROMPT = """You are an AI risk-analytics assistant drafting a

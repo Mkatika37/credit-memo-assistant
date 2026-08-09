@@ -10,8 +10,12 @@ from typing import Any, Dict, List, Optional
 
 from app.models import LoanApplication
 from app.agent import app_graph
-from app.db import init_db, save_memo, get_memo, list_memos, get_portfolio
+from app.db import (
+    init_db, save_memo, get_memo, list_memos, get_portfolio,
+    save_request_metrics, list_request_metrics,
+)
 from app.guardrails import validate_input, validate_output
+from app.observability import percentile
 from app.policy import DEFAULT_POLICY, NAMED_THRESHOLDS
 from app.policy_impact import run_policy_impact, run_policy_impact_from_changes
 
@@ -44,6 +48,16 @@ class MemoRequest(BaseModel):
     action_taken: Optional[str] = "1"
 
 
+class ObservabilitySummary(BaseModel):
+    total_ms: float
+    stage_ms: Dict[str, List[float]]
+    llm_calls: int
+    prompt_tokens: int
+    completion_tokens: int
+    total_tokens: int
+    estimated_cost_usd: float
+
+
 class MemoResponse(BaseModel):
     request_id: str
     risk_tier: str
@@ -57,6 +71,22 @@ class MemoResponse(BaseModel):
     memo: str
     audit: Dict[str, Any]
     duration_ms: float
+    observability: ObservabilitySummary
+
+
+class StageLatency(BaseModel):
+    p50_ms: float
+    p95_ms: float
+    samples: int
+
+
+class MetricsSummaryResponse(BaseModel):
+    requests_observed: int
+    total_latency_p50_ms: float
+    total_latency_p95_ms: float
+    avg_tokens_per_request: float
+    avg_cost_usd_per_request: float
+    stage_latency: Dict[str, StageLatency]
 
 
 class MemoHistoryItem(BaseModel):
@@ -161,6 +191,8 @@ def _build_initial_state(loan: LoanApplication) -> dict:
         "evidence_gathered": [],
         "discrepancies": [],
         "evidence_confidence": 1.0,
+        "stage_timings": {},
+        "llm_usage": [],
     }
 
 
@@ -182,8 +214,15 @@ def generate_memo(payload: MemoRequest):
     """
     request_id = str(uuid.uuid4())
     t0 = time.perf_counter()
+    stage_timings: Dict[str, List[float]] = {}
 
-    input_check = validate_input(payload.model_dump())
+    def _time_stage(name: str, fn, *args):
+        t_stage = time.perf_counter()
+        out = fn(*args)
+        stage_timings.setdefault(name, []).append(round((time.perf_counter() - t_stage) * 1000, 2))
+        return out
+
+    input_check = _time_stage("guardrail_input", validate_input, payload.model_dump())
     if not input_check.passed:
         raise HTTPException(status_code=400, detail={
             "guardrail": "input", "violations": input_check.violations,
@@ -219,12 +258,37 @@ def generate_memo(payload: MemoRequest):
         "discrepancies": result.get("discrepancies"),
         "evidence_confidence": result.get("evidence_confidence"),
     }
-    output_check = validate_output(result.get("memo", "") or "", output_facts)
+    output_check = _time_stage("guardrail_output", validate_output, result.get("memo", "") or "", output_facts)
     if not output_check.passed:
         raise HTTPException(status_code=500, detail={
             "guardrail": "output", "violations": output_check.violations,
         })
     result["memo"] = output_check.repaired_text
+
+    # Merge the graph's own per-node timings (app.observability.instrument_node)
+    # with the guardrail timings measured here.
+    all_stage_timings: Dict[str, List[float]] = {**result.get("stage_timings", {})}
+    for stage, samples in stage_timings.items():
+        all_stage_timings.setdefault(stage, []).extend(samples)
+
+    llm_usage = result.get("llm_usage", [])
+    prompt_tokens = sum(c.get("prompt_tokens", 0) for c in llm_usage)
+    completion_tokens = sum(c.get("completion_tokens", 0) for c in llm_usage)
+    total_tokens = sum(c.get("total_tokens", 0) for c in llm_usage)
+    estimated_cost_usd = round(sum(c.get("estimated_cost_usd", 0.0) for c in llm_usage), 6)
+
+    save_request_metrics({
+        "request_id": request_id,
+        "created_at": datetime.now(timezone.utc).isoformat(),
+        "endpoint": "/memo",
+        "total_ms": duration_ms,
+        "stage_ms": json.dumps(all_stage_timings),
+        "prompt_tokens": prompt_tokens,
+        "completion_tokens": completion_tokens,
+        "total_tokens": total_tokens,
+        "estimated_cost_usd": estimated_cost_usd,
+        "llm_calls": len(llm_usage),
+    })
 
     save_memo({
         "request_id": request_id,
@@ -264,6 +328,15 @@ def generate_memo(payload: MemoRequest):
         memo=result.get("memo", ""),
         audit=result.get("audit", {}),
         duration_ms=duration_ms,
+        observability=ObservabilitySummary(
+            total_ms=duration_ms,
+            stage_ms=all_stage_timings,
+            llm_calls=len(llm_usage),
+            prompt_tokens=prompt_tokens,
+            completion_tokens=completion_tokens,
+            total_tokens=total_tokens,
+            estimated_cost_usd=estimated_cost_usd,
+        ),
     )
 
 
@@ -282,6 +355,50 @@ def get_memo_history_item(request_id: str):
     if not record:
         raise HTTPException(status_code=404, detail="Memo not found")
     return record
+
+
+@app.get("/metrics", response_model=MetricsSummaryResponse, tags=["Observability"])
+def get_metrics_summary(limit: int = 200):
+    """
+    Phase 13 Part C: aggregates the last `limit` /memo requests (request_metrics
+    table, populated by generate_memo) into per-stage p50/p95 latency, average
+    tokens/request, and average estimated cost/request. Real numbers from real
+    requests -- no synthetic benchmark data.
+    """
+    rows = list_request_metrics(limit=limit)
+    if not rows:
+        return MetricsSummaryResponse(
+            requests_observed=0, total_latency_p50_ms=0.0, total_latency_p95_ms=0.0,
+            avg_tokens_per_request=0.0, avg_cost_usd_per_request=0.0, stage_latency={},
+        )
+
+    total_latencies = [r["total_ms"] for r in rows if r["total_ms"] is not None]
+    tokens = [r["total_tokens"] or 0 for r in rows]
+    costs = [r["estimated_cost_usd"] or 0.0 for r in rows]
+
+    stage_samples: Dict[str, List[float]] = {}
+    for r in rows:
+        stage_ms = json.loads(r["stage_ms"]) if r.get("stage_ms") else {}
+        for stage, durations in stage_ms.items():
+            stage_samples.setdefault(stage, []).extend(durations)
+
+    stage_latency = {
+        stage: StageLatency(
+            p50_ms=percentile(durations, 50),
+            p95_ms=percentile(durations, 95),
+            samples=len(durations),
+        )
+        for stage, durations in stage_samples.items()
+    }
+
+    return MetricsSummaryResponse(
+        requests_observed=len(rows),
+        total_latency_p50_ms=percentile(total_latencies, 50),
+        total_latency_p95_ms=percentile(total_latencies, 95),
+        avg_tokens_per_request=round(sum(tokens) / len(tokens), 1),
+        avg_cost_usd_per_request=round(sum(costs) / len(costs), 6),
+        stage_latency=stage_latency,
+    )
 
 
 @app.get("/metrics/{loan_amount}/{property_value}/{dti}/{rate}", tags=["Metrics"])

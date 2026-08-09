@@ -2,6 +2,7 @@ import json
 from typing import Any, Dict
 from langchain_core.messages import SystemMessage, HumanMessage
 from app.metrics import compute_ltv, compute_dti, compute_risk_score, assign_tier
+from app.observability import record_llm_call
 from app.rag import retrieve_policy
 from app.llm import draft_memo, get_llm
 import app.tools as tools
@@ -203,8 +204,10 @@ def investigate_node(state: dict) -> dict:
 
     human = f"Context:\n{json.dumps(context, indent=2)}"
 
+    llm_calls = list(state.get("llm_usage", []))
     try:
         response = llm.invoke([SystemMessage(content=system), HumanMessage(content=human)])
+        llm_calls.append(record_llm_call("investigate", response))
         raw = response.content.strip()
         # Try to parse JSON; fall back to treating the whole response as one note
         try:
@@ -222,6 +225,7 @@ def investigate_node(state: dict) -> dict:
     return {
         "investigation_notes": notes,
         "loop_count": loop_count + 1,
+        "llm_usage": llm_calls,
     }
 
 def gather_evidence_node(state: dict) -> dict:
@@ -276,9 +280,11 @@ def gather_evidence_node(state: dict) -> dict:
     # something unrelated to what triage flagged.
     allowed = set(_fallback_document_selection(reasons))
 
+    llm_calls = list(state.get("llm_usage", []))
     try:
         llm = get_llm()
         response = llm.invoke([SystemMessage(content=system), HumanMessage(content=human)])
+        llm_calls.append(record_llm_call("gather_evidence", response))
         parsed = json.loads(response.content.strip())
         requested = [d for d in parsed.get("documents", []) if d in allowed]
     except Exception:
@@ -356,25 +362,64 @@ def gather_evidence_node(state: dict) -> dict:
         "evidence_gathered": evidence_gathered,
         "discrepancies": discrepancies,
         "evidence_confidence": evidence_confidence,
+        "llm_usage": llm_calls,
     }
+
+
+def _build_memo_facts(state: dict) -> dict:
+    """
+    Phase 13 Part C optimization: send the LLM only what the memo needs to
+    narrate, not a raw pass-through of the application object. Drops
+    application_id (a case identifier, not memo content) and the raw HMDA
+    action_taken code (an uninterpreted regulatory field the LLM has no
+    real basis to explain -- passing it through used to produce lines like
+    "Action Taken: 1 (approval action)", the model guessing at a code it
+    was never given the meaning of). Investigation/evidence/discrepancy
+    keys are included only when non-empty, since most applications need
+    none of them -- the old version always sent `[]` placeholders for all
+    four on every request.
+    """
+    app = state.get("application")
+    metrics = state.get("metrics") or {}
+
+    facts: Dict[str, Any] = {
+        "loan_amount": app.loan_amount if app else None,
+        "property_value": app.property_value if app else None,
+        "income": app.income if app else None,
+        "interest_rate": app.interest_rate if app else None,
+        "loan_term": app.loan_term if app else None,
+        "debt_to_income": app.debt_to_income if app else None,
+        "ltv": metrics.get("ltv"),
+        "dti": metrics.get("dti"),
+        "risk_score": state.get("risk_score"),
+        "risk_tier": state.get("risk_tier"),
+        "policies": state.get("policy") or [],
+    }
+
+    notes = state.get("investigation_notes")
+    if notes:
+        facts["investigation_notes"] = notes
+    missing = state.get("missing_fields")
+    if missing:
+        facts["missing_fields"] = missing
+    evidence = state.get("evidence_gathered")
+    if evidence:
+        facts["evidence_gathered"] = evidence
+    discrepancies = state.get("discrepancies")
+    if discrepancies:
+        facts["discrepancies"] = discrepancies
+        facts["evidence_confidence"] = state.get("evidence_confidence")
+
+    return facts
 
 
 def draft_memo_node(state: dict) -> dict:
-    facts = {
-        "metrics": state.get("metrics"),
-        "risk_score": state.get("risk_score"),
-        "risk_tier": state.get("risk_tier"),
-        "policies": state.get("policy"),
-        "investigation_notes": state.get("investigation_notes"),
-        "missing_fields": state.get("missing_fields"),
-        "evidence_gathered": state.get("evidence_gathered"),
-        "discrepancies": state.get("discrepancies"),
-        "evidence_confidence": state.get("evidence_confidence"),
-        "application": state.get("application").model_dump() if state.get("application") else None
-    }
+    facts = _build_memo_facts(state)
+    memo, response = draft_memo(facts)
 
-    memo = draft_memo(facts)
-    return {"memo": memo}
+    llm_calls = list(state.get("llm_usage", []))
+    llm_calls.append(record_llm_call("draft_memo", response))
+    return {"memo": memo, "llm_usage": llm_calls}
 
 def review_gate_node(state: dict) -> dict:
     tier = state.get("risk_tier")

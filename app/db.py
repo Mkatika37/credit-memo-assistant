@@ -59,6 +59,25 @@ CREATE TABLE IF NOT EXISTS portfolio (
 )
 """
 
+# Phase 13 Part C (observability): one row per API request. stage_ms is a
+# JSON dict of {node_name: [duration_ms, ...]} -- a list because loop nodes
+# (compute_metrics, triage, investigate) can run more than once per
+# request. GET /metrics aggregates across recent rows for p50/p95.
+REQUEST_METRICS_SCHEMA = """
+CREATE TABLE IF NOT EXISTS request_metrics (
+    request_id TEXT PRIMARY KEY,
+    created_at TEXT NOT NULL,
+    endpoint TEXT,
+    total_ms REAL,
+    stage_ms TEXT,
+    prompt_tokens INTEGER,
+    completion_tokens INTEGER,
+    total_tokens INTEGER,
+    estimated_cost_usd REAL,
+    llm_calls INTEGER
+)
+"""
+
 
 @contextmanager
 def _connect():
@@ -91,6 +110,7 @@ def init_db() -> None:
     with _connect() as conn:
         conn.execute(SCHEMA)
         conn.execute(PORTFOLIO_SCHEMA)
+        conn.execute(REQUEST_METRICS_SCHEMA)
         # Migrate DBs created before Phase 10.3 added these columns.
         existing = {row["name"] for row in conn.execute("PRAGMA table_info(memos)")}
         for name, coltype in _NEW_COLUMNS:
@@ -181,5 +201,33 @@ def get_portfolio() -> List[Dict[str, Any]]:
     with _connect() as conn:
         rows = conn.execute(
             "SELECT * FROM portfolio ORDER BY application_id"
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+
+def save_request_metrics(record: Dict[str, Any]) -> None:
+    """Phase 13 Part C: one row of timing/token/cost data per API request."""
+    with _connect() as conn:
+        conn.execute(
+            """
+            INSERT OR REPLACE INTO request_metrics (
+                request_id, created_at, endpoint, total_ms, stage_ms,
+                prompt_tokens, completion_tokens, total_tokens,
+                estimated_cost_usd, llm_calls
+            ) VALUES (
+                :request_id, :created_at, :endpoint, :total_ms, :stage_ms,
+                :prompt_tokens, :completion_tokens, :total_tokens,
+                :estimated_cost_usd, :llm_calls
+            )
+            """,
+            record,
+        )
+
+
+def list_request_metrics(limit: int = 200) -> List[Dict[str, Any]]:
+    with _connect() as conn:
+        rows = conn.execute(
+            "SELECT * FROM request_metrics ORDER BY created_at DESC LIMIT ?",
+            (limit,),
         ).fetchall()
         return [dict(r) for r in rows]

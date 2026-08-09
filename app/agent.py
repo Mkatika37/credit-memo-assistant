@@ -6,6 +6,7 @@ from app.nodes import (
     assess_risk_node, draft_memo_node, review_gate_node,
     triage_node, investigate_node, gather_evidence_node
 )
+from app.observability import instrument_node
 
 class GraphState(TypedDict):
     application: LoanApplication
@@ -30,6 +31,12 @@ class GraphState(TypedDict):
     discrepancies: List[Dict[str, Any]]
     evidence_confidence: float
 
+    # Phase 13 Part C additions -- populated by app.observability.instrument_node
+    # (stage_timings) and by draft_memo_node/investigate_node/gather_evidence_node
+    # (llm_usage), each node reading the current list and appending its own entry.
+    stage_timings: Dict[str, List[float]]
+    llm_usage: List[Dict[str, Any]]
+
 def route_triage(state: GraphState):
     if state.get("needs_investigation") and state.get("loop_count", 0) < 2:
         return "investigate"
@@ -39,15 +46,15 @@ def route_triage(state: GraphState):
 
 workflow = StateGraph(GraphState)
 
-workflow.add_node("ingest", ingest)
-workflow.add_node("compute_metrics", compute_metrics_node)
-workflow.add_node("retrieve_policy", retrieve_policy_node)
-workflow.add_node("assess_risk", assess_risk_node)
-workflow.add_node("triage", triage_node)
-workflow.add_node("investigate", investigate_node)
-workflow.add_node("gather_evidence", gather_evidence_node)
-workflow.add_node("draft_memo", draft_memo_node)
-workflow.add_node("review_gate", review_gate_node)
+workflow.add_node("ingest", instrument_node("ingest")(ingest))
+workflow.add_node("compute_metrics", instrument_node("compute_metrics")(compute_metrics_node))
+workflow.add_node("retrieve_policy", instrument_node("retrieve_policy")(retrieve_policy_node))
+workflow.add_node("assess_risk", instrument_node("assess_risk")(assess_risk_node))
+workflow.add_node("triage", instrument_node("triage")(triage_node))
+workflow.add_node("investigate", instrument_node("investigate")(investigate_node))
+workflow.add_node("gather_evidence", instrument_node("gather_evidence")(gather_evidence_node))
+workflow.add_node("draft_memo", instrument_node("draft_memo")(draft_memo_node))
+workflow.add_node("review_gate", instrument_node("review_gate")(review_gate_node))
 
 workflow.add_edge(START, "ingest")
 workflow.add_edge("ingest", "compute_metrics")
