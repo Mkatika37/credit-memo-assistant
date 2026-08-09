@@ -5,12 +5,13 @@ from collections import Counter
 from datetime import datetime, timezone
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
 from typing import Any, Dict, List, Optional
 
 from app.models import LoanApplication
 from app.agent import app_graph
 from app.db import init_db, save_memo, get_memo, list_memos, get_portfolio
+from app.guardrails import validate_input, validate_output
 from app.policy import DEFAULT_POLICY, NAMED_THRESHOLDS
 from app.policy_impact import run_policy_impact, run_policy_impact_from_changes
 
@@ -28,6 +29,11 @@ init_db()
 # --------------------------------------------------------------------------- #
 
 class MemoRequest(BaseModel):
+    # extra="allow" so the input guardrail can see (and reject) fields
+    # outside this schema -- e.g. a client that sends "race" or "gender"
+    # alongside the loan fields, which Pydantic would otherwise silently drop.
+    model_config = ConfigDict(extra="allow")
+
     application_id: Optional[str] = None
     loan_amount: float
     property_value: Optional[float] = None
@@ -177,6 +183,12 @@ def generate_memo(payload: MemoRequest):
     request_id = str(uuid.uuid4())
     t0 = time.perf_counter()
 
+    input_check = validate_input(payload.model_dump())
+    if not input_check.passed:
+        raise HTTPException(status_code=400, detail={
+            "guardrail": "input", "violations": input_check.violations,
+        })
+
     loan = LoanApplication(
         application_id=payload.application_id,
         loan_amount=payload.loan_amount,
@@ -195,6 +207,24 @@ def generate_memo(payload: MemoRequest):
 
     duration_ms = round((time.perf_counter() - t0) * 1000, 2)
     metrics = result.get("metrics") or {}
+
+    output_facts = {
+        "application": loan.model_dump(),
+        "metrics": metrics,
+        "risk_score": result.get("risk_score"),
+        "policy": result.get("policy"),
+        "investigation_notes": result.get("investigation_notes"),
+        "missing_fields": result.get("missing_fields"),
+        "evidence_gathered": result.get("evidence_gathered"),
+        "discrepancies": result.get("discrepancies"),
+        "evidence_confidence": result.get("evidence_confidence"),
+    }
+    output_check = validate_output(result.get("memo", "") or "", output_facts)
+    if not output_check.passed:
+        raise HTTPException(status_code=500, detail={
+            "guardrail": "output", "violations": output_check.violations,
+        })
+    result["memo"] = output_check.repaired_text
 
     save_memo({
         "request_id": request_id,
