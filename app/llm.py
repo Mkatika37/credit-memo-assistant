@@ -66,6 +66,28 @@ def draft_memo(facts: dict):
     return response.content.strip(), response
 
 
+async def draft_memo_async(facts: dict):
+    """
+    Phase 14 Part 8: async twin of draft_memo(), used by app.nodes.draft_memo_node
+    (the real request path) so the LLM call actually releases the event loop
+    while waiting on the provider instead of blocking a worker thread for it.
+    draft_memo() itself is unchanged and still used directly by
+    scripts/token_optimization_demo.py, which has no reason to be async.
+    """
+    llm = get_llm()
+
+    facts_str = json.dumps(facts, indent=2)
+    prompt = f"Please draft a credit memo using the following facts:\n\n{facts_str}"
+
+    messages = [
+        SystemMessage(content=SYSTEM_PROMPT),
+        HumanMessage(content=prompt)
+    ]
+
+    response = await llm.ainvoke(messages)
+    return response.content.strip(), response
+
+
 IMPACT_REPORT_SYSTEM_PROMPT = """You are an AI risk-analytics assistant drafting a
 policy-impact report for a risk officer, based on a deterministic portfolio
 re-scoring simulation that has already been run in Python.
@@ -92,12 +114,18 @@ IMPACT_REPORT_DISCLAIMER = (
 )
 
 
-def draft_impact_report(facts: dict) -> str:
+async def draft_impact_report_async(facts: dict) -> str:
     """
     Drafts a policy-impact report using the configured LLM.
     `facts` should contain the policy change requested and the deterministic
     impact summary (app.policy_impact.summarize_impact's output) -- the LLM
     only narrates these already-computed numbers.
+
+    Phase 14 Part 8: async (uses ainvoke) since this is called from
+    app.policy_impact.run_policy_impact_from_changes, part of the real
+    request path (POST /policy-impact). No sync caller exists for this
+    function outside tests, so it was converted in place rather than kept
+    alongside a separate sync copy.
     """
     llm = get_llm()
 
@@ -109,7 +137,7 @@ def draft_impact_report(facts: dict) -> str:
         HumanMessage(content=prompt)
     ]
 
-    response = llm.invoke(messages)
+    response = await llm.ainvoke(messages)
     report = response.content.strip()
 
     # Compliance-critical: don't rely on the LLM alone to include this every

@@ -12,6 +12,7 @@ Exits non-zero if either safety-critical check (citation validity or
 grounding) falls short of 100%, so this can gate a CI pipeline later.
 """
 
+import asyncio
 import re
 import sys
 from pathlib import Path
@@ -59,9 +60,9 @@ def _retrieved_ids(policy_list: List[str]) -> set:
     return {m for p in policy_list for m in CITATION_RE.findall(p)}
 
 
-def run_case(case: Dict[str, Any]) -> Dict[str, Any]:
+async def run_case(case: Dict[str, Any]) -> Dict[str, Any]:
     loan = LoanApplication(**case["application"])
-    result = app_graph.invoke(_build_initial_state(loan))
+    result = await app_graph.ainvoke(_build_initial_state(loan))
 
     expected = case["expected"]
     metrics = result.get("metrics") or {}
@@ -216,11 +217,18 @@ def print_report(results: List[Dict[str, Any]]) -> float:
     return overall_score if (citation_rate == 1.0 and grounding_rate == 1.0) else -1.0
 
 
-def main() -> int:
-    results = [run_case(case) for case in GOLDEN_CASES]
+async def main() -> int:
+    # Sequential, not concurrent (asyncio.gather) -- this is a correctness
+    # harness, not a throughput benchmark, and running 20 real LLM calls at
+    # once risks tripping the provider's own rate limits and adding new,
+    # unrelated flakiness on top of the known non-determinism this suite
+    # already has to account for (see eval/golden_dataset.py's docstring).
+    results = []
+    for case in GOLDEN_CASES:
+        results.append(await run_case(case))
     score = print_report(results)
     return 0 if score >= 0 else 1
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(asyncio.run(main()))

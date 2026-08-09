@@ -13,6 +13,8 @@ tier boundaries so triage routes straight to gather_evidence, not through
 the Phase 6.5 investigate loop first -- keeping the evidence path isolated.
 """
 
+import asyncio
+
 from app.agent import app_graph
 from app.metrics import compute_dti, compute_ltv
 from app.models import LoanApplication
@@ -70,8 +72,11 @@ def _initial_state(app: LoanApplication) -> dict:
 
 
 def _run(fields: dict):
+    # Phase 14 Part 8: app_graph.invoke() (sync) no longer works now that
+    # the graph's LLM-calling nodes are async -- asyncio.run() is the
+    # plain, dependency-free way to call it from a sync test function.
     app = LoanApplication(**fields, action_taken="1")
-    return app_graph.invoke(_initial_state(app))
+    return asyncio.run(app_graph.ainvoke(_initial_state(app)))
 
 
 def test_consistent_case_no_discrepancy_high_confidence():

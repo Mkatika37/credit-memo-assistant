@@ -1,5 +1,17 @@
+import asyncio
+
 from app.agent import app_graph
 from app.models import LoanApplication
+
+
+def _invoke(state: dict) -> dict:
+    """
+    Phase 14 Part 8: the graph's LLM-calling nodes are async now, so
+    app_graph.invoke() (sync) no longer works -- this is the plain,
+    dependency-free way to call async code from a sync test function
+    without pulling in pytest-asyncio for what's otherwise an ordinary test.
+    """
+    return asyncio.run(app_graph.ainvoke(state))
 
 
 def _initial_state(app: LoanApplication) -> dict:
@@ -36,7 +48,7 @@ def test_clean_application_skips_investigation():
         debt_to_income=40.0,
         action_taken="1",
     )
-    result = app_graph.invoke(_initial_state(app))
+    result = _invoke(_initial_state(app))
 
     assert result["loop_count"] == 0
     assert result["needs_investigation"] is False
@@ -58,7 +70,7 @@ def test_borderline_score_triggers_investigation():
         debt_to_income=34.0,
         action_taken="1",
     )
-    result = app_graph.invoke(_initial_state(app))
+    result = _invoke(_initial_state(app))
 
     assert 1 <= result["loop_count"] <= 2
     assert result["missing_fields"] == []
@@ -80,7 +92,7 @@ def test_missing_field_triggers_investigation_and_caps_loop():
         debt_to_income=30.0,
         action_taken="1",
     )
-    result = app_graph.invoke(_initial_state(app))
+    result = _invoke(_initial_state(app))
 
     assert 1 <= result["loop_count"] <= 2
     assert "property_value" in result["missing_fields"]
@@ -108,8 +120,8 @@ def test_paths_genuinely_differ():
         action_taken="1",
     )
 
-    clean_result = app_graph.invoke(_initial_state(clean))
-    missing_result = app_graph.invoke(_initial_state(missing))
+    clean_result = _invoke(_initial_state(clean))
+    missing_result = _invoke(_initial_state(missing))
 
     # The whole point of Phase 6.5: these two cases must take different paths.
     assert clean_result["loop_count"] != missing_result["loop_count"]

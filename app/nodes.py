@@ -4,7 +4,7 @@ from langchain_core.messages import SystemMessage, HumanMessage
 from app.metrics import compute_ltv, compute_dti, compute_risk_score, assign_tier
 from app.observability import record_llm_call
 from app.rag import retrieve_policy
-from app.llm import draft_memo, get_llm
+from app.llm import draft_memo_async, get_llm
 import app.tools as tools
 
 # Phase 10.3 — evidence-gathering thresholds. Same LTV/DTI breakpoints the
@@ -161,13 +161,18 @@ def triage_node(state: dict) -> dict:
         "evidence_reasons": evidence_reasons,
     }
 
-def investigate_node(state: dict) -> dict:
+async def investigate_node(state: dict) -> dict:
     """
     Agentic investigation: uses the LLM to reason about missing fields or
     borderline risk scores and appends structured notes that will surface in
     the final memo. Loops back to compute_metrics/assess_risk/triage for
     re-evaluation (bounded by triage's loop cap of 2) rather than deciding
     the route itself.
+
+    Phase 14 Part 8: async (ainvoke) -- the deterministic nodes around this
+    one stay plain sync functions; LangGraph runs a mix of sync and async
+    nodes fine under ainvoke(), so only the nodes that actually wait on an
+    LLM call need to be async.
     """
     app = state.get("application")
     metrics = state.get("metrics", {})
@@ -210,7 +215,7 @@ def investigate_node(state: dict) -> dict:
 
     llm_calls = list(state.get("llm_usage", []))
     try:
-        response = llm.invoke([SystemMessage(content=system), HumanMessage(content=human)])
+        response = await llm.ainvoke([SystemMessage(content=system), HumanMessage(content=human)])
         llm_calls.append(record_llm_call("investigate", response))
         raw = response.content.strip()
         # Try to parse JSON; fall back to treating the whole response as one note
@@ -232,12 +237,14 @@ def investigate_node(state: dict) -> dict:
         "llm_usage": llm_calls,
     }
 
-def gather_evidence_node(state: dict) -> dict:
+async def gather_evidence_node(state: dict) -> dict:
     """
     Phase 10.3: reached when triage flags borderline/high LTV or DTI. The
     agent (LLM) decides which supporting documents THIS case needs and why;
     retrieval, the stated-vs-verified comparison, and every recompute are
     plain Python -- the LLM never touches a number.
+
+    Phase 14 Part 8: async (ainvoke) for the same reason as investigate_node.
     """
     app = state.get("application")
     metrics = state.get("metrics") or {}
@@ -287,7 +294,7 @@ def gather_evidence_node(state: dict) -> dict:
     llm_calls = list(state.get("llm_usage", []))
     try:
         llm = get_llm()
-        response = llm.invoke([SystemMessage(content=system), HumanMessage(content=human)])
+        response = await llm.ainvoke([SystemMessage(content=system), HumanMessage(content=human)])
         llm_calls.append(record_llm_call("gather_evidence", response))
         parsed = json.loads(response.content.strip())
         requested = [d for d in parsed.get("documents", []) if d in allowed]
@@ -417,9 +424,10 @@ def _build_memo_facts(state: dict) -> dict:
     return facts
 
 
-def draft_memo_node(state: dict) -> dict:
+async def draft_memo_node(state: dict) -> dict:
+    """Phase 14 Part 8: async (ainvoke) for the same reason as investigate_node."""
     facts = _build_memo_facts(state)
-    memo, response = draft_memo(facts)
+    memo, response = await draft_memo_async(facts)
 
     llm_calls = list(state.get("llm_usage", []))
     llm_calls.append(record_llm_call("draft_memo", response))

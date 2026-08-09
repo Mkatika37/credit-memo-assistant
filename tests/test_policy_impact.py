@@ -14,6 +14,8 @@ run_policy_impact call the real LLM (same pattern as the rest of this repo's
 test suite).
 """
 
+import asyncio
+
 import pytest
 
 from app.policy import NAMED_THRESHOLDS
@@ -29,6 +31,17 @@ from scripts.build_portfolio import build
 @pytest.fixture(scope="module", autouse=True)
 def portfolio():
     return build()
+
+
+def _parse(instruction: str) -> dict:
+    # Phase 14 Part 8: parse_policy_change is async now (part of the real
+    # POST /policy-impact request path) -- asyncio.run() calls it from
+    # these ordinary sync test functions without pulling in pytest-asyncio.
+    return asyncio.run(parse_policy_change(instruction))
+
+
+def _run_impact(instruction: str) -> dict:
+    return asyncio.run(run_policy_impact(instruction))
 
 
 def test_no_op_change_zero_tier_changes():
@@ -98,24 +111,24 @@ def test_dti_and_ltv_changes_produce_different_impact():
 
 
 def test_parse_policy_change_maps_dti_instruction():
-    changes = parse_policy_change("Tighten DTI limit from 43% to 40%")
+    changes = _parse("Tighten DTI limit from 43% to 40%")
     assert changes == {"dti_qm_limit": 40.0}
 
 
 def test_parse_policy_change_maps_ltv_instruction():
-    changes = parse_policy_change("Lower max LTV from 95% to 90%")
+    changes = _parse("Lower max LTV from 95% to 90%")
     assert changes == {"ltv_high_risk_threshold": 90.0}
 
 
 def test_parse_policy_change_rejects_unsupported_instruction():
     # Macro-stress offset isn't a parameter that exists anywhere in
     # app/metrics.py, so the engine must not invent one.
-    changes = parse_policy_change("Increase the macro-stress offset")
+    changes = _parse("Increase the macro-stress offset")
     assert changes == {}
 
 
 def test_run_policy_impact_end_to_end():
-    outcome = run_policy_impact("Tighten DTI limit from 43% to 40%")
+    outcome = _run_impact("Tighten DTI limit from 43% to 40%")
 
     assert outcome["policy_change"] == {"dti_qm_limit": 40.0}
     assert len(outcome["results"]) > 0
@@ -128,7 +141,7 @@ def test_run_policy_impact_end_to_end():
 
 
 def test_run_policy_impact_unsupported_instruction_runs_no_simulation():
-    outcome = run_policy_impact("Increase the macro-stress offset")
+    outcome = _run_impact("Increase the macro-stress offset")
     assert outcome["policy_change"] == {}
     assert outcome["results"] == []
     assert outcome["summary"] is None

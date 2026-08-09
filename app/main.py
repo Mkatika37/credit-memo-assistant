@@ -265,10 +265,22 @@ def health_check():
 
 @app.post("/memo", response_model=MemoResponse, tags=["Memo"], dependencies=[Depends(require_api_key)])
 @limiter.limit("10/minute")
-def generate_memo(request: Request, payload: MemoRequest):
+async def generate_memo(request: Request, payload: MemoRequest):
     """
     Run the full LangGraph pipeline for a single loan application and return
     the drafted credit memo plus all audit metadata.
+
+    Phase 14 Part 8: async -- the graph's LLM-calling nodes (investigate,
+    gather_evidence, draft_memo) use ainvoke() internally, so this route
+    genuinely releases the event loop while waiting on the LLM provider
+    instead of occupying a threadpool worker for the whole 3-11+ second
+    call. This changes throughput under concurrent requests, not the
+    latency of any single request -- one request still waits the same real
+    wall-clock time for the LLM to respond either way. Guardrail checks
+    (validate_input/validate_output) and the SQLite writes below stay
+    plain sync calls: they're pure CPU/regex work or sub-millisecond local
+    disk I/O, not worth the complexity of an async rewrite for what the
+    observability data shows costs microseconds against the LLM's seconds.
     """
     request_id = str(uuid.uuid4())
     t0 = time.perf_counter()
@@ -298,7 +310,7 @@ def generate_memo(request: Request, payload: MemoRequest):
     )
 
     try:
-        result = app_graph.invoke(_build_initial_state(loan))
+        result = await app_graph.ainvoke(_build_initial_state(loan))
     except Exception:
         # Phase 14 Part 4: log the real error (with traceback) server-side;
         # never return str(exc) to the client -- it could be a provider
@@ -519,7 +531,7 @@ def get_policy_thresholds():
 
 @app.post("/policy-impact", response_model=PolicyImpactResponse, tags=["Policy Impact"], dependencies=[Depends(require_api_key)])
 @limiter.limit("10/minute")
-def post_policy_impact(request: Request, payload: PolicyImpactRequest):
+async def post_policy_impact(request: Request, payload: PolicyImpactRequest):
     """
     Phase 11 Part B: re-score the current portfolio under a changed policy
     and draft an impact report. Pass EITHER `instruction` (plain English --
@@ -527,6 +539,11 @@ def post_policy_impact(request: Request, payload: PolicyImpactRequest):
     OR `changes` directly (a {named_threshold: value} dict, e.g. from UI
     sliders that already know the exact number -- no LLM parsing needed).
     This simulates only; no loan's stored tier or status is changed.
+
+    Phase 14 Part 8: async, same rationale as POST /memo -- both LLM calls
+    this can make (parse_policy_change, draft_impact_report_async) release
+    the event loop while waiting on the provider instead of blocking a
+    worker thread for it.
     """
     input_check = validate_policy_impact_input(payload.model_dump())
     if not input_check.passed:
@@ -536,11 +553,11 @@ def post_policy_impact(request: Request, payload: PolicyImpactRequest):
 
     if payload.changes:
         try:
-            outcome = run_policy_impact_from_changes(payload.changes, instruction=payload.instruction)
+            outcome = await run_policy_impact_from_changes(payload.changes, instruction=payload.instruction)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc))
     elif payload.instruction:
-        outcome = run_policy_impact(payload.instruction)
+        outcome = await run_policy_impact(payload.instruction)
     else:
         raise HTTPException(status_code=400, detail="Provide either 'instruction' or 'changes'.")
 

@@ -23,7 +23,7 @@ from typing import Any, Dict, List
 from langchain_core.messages import HumanMessage, SystemMessage
 
 from app.db import get_portfolio
-from app.llm import draft_impact_report, get_llm
+from app.llm import draft_impact_report_async, get_llm
 from app.metrics import assign_tier, compute_risk_score
 from app.policy import DEFAULT_POLICY, NAMED_THRESHOLDS, apply_named_changes
 
@@ -129,13 +129,17 @@ def summarize_impact(results: List[Dict[str, Any]], changes: Dict[str, float]) -
     }
 
 
-def parse_policy_change(instruction: str) -> Dict[str, float]:
+async def parse_policy_change(instruction: str) -> Dict[str, float]:
     """
     Translate a plain-English policy-change instruction into a structured
     {named_threshold: new_value} dict. The only number the LLM handles here
     is the one the user already stated in their instruction -- it is not
     estimating, computing, or inventing a threshold, only labeling it.
     app.policy.apply_named_changes re-validates every name afterward.
+
+    Phase 14 Part 8: async (uses ainvoke) -- part of the real request path
+    (POST /policy-impact). No sync caller exists outside tests, so this was
+    converted in place.
     """
     llm = get_llm()
     allowed = ", ".join(sorted(NAMED_THRESHOLDS))
@@ -153,7 +157,7 @@ def parse_policy_change(instruction: str) -> Dict[str, float]:
         "return an empty JSON object {}. "
         "Return ONLY the JSON object -- no preamble, no markdown."
     )
-    response = llm.invoke([SystemMessage(content=system), HumanMessage(content=instruction)])
+    response = await llm.ainvoke([SystemMessage(content=system), HumanMessage(content=instruction)])
     try:
         parsed = json.loads(response.content.strip())
     except (json.JSONDecodeError, AttributeError):
@@ -163,7 +167,7 @@ def parse_policy_change(instruction: str) -> Dict[str, float]:
     return {k: v for k, v in parsed.items() if k in NAMED_THRESHOLDS}
 
 
-def run_policy_impact_from_changes(changes: Dict[str, float], instruction: str = None) -> Dict[str, Any]:
+async def run_policy_impact_from_changes(changes: Dict[str, float], instruction: str = None) -> Dict[str, Any]:
     """
     simulate -> summarize -> draft report, given an already-structured
     changes dict (e.g. from UI sliders, no LLM parsing needed). This is what
@@ -171,10 +175,14 @@ def run_policy_impact_from_changes(changes: Dict[str, float], instruction: str =
     API's POST /policy-impact uses directly when the caller already knows
     the exact thresholds. Simulates only -- no portfolio row or loan status
     is changed by this call.
+
+    Phase 14 Part 8: async -- simulate_policy_change/summarize_impact stay
+    plain sync calls (pure Python, no I/O to wait on), only the LLM-drafted
+    report needs the event loop released while it waits on the provider.
     """
     results = simulate_policy_change(changes)
     summary = summarize_impact(results, changes)
-    report = draft_impact_report({
+    report = await draft_impact_report_async({
         "instruction": instruction,
         "policy_change": changes,
         "summary": summary,
@@ -189,13 +197,13 @@ def run_policy_impact_from_changes(changes: Dict[str, float], instruction: str =
     }
 
 
-def run_policy_impact(instruction: str) -> Dict[str, Any]:
+async def run_policy_impact(instruction: str) -> Dict[str, Any]:
     """
     Full pipeline: parse (LLM) -> simulate (Python) -> summarize (Python) ->
     draft report (LLM). This simulates; it does not act -- no portfolio row
     or loan status is changed by this call.
     """
-    changes = parse_policy_change(instruction)
+    changes = await parse_policy_change(instruction)
     if not changes:
         return {
             "instruction": instruction,
@@ -208,4 +216,4 @@ def run_policy_impact(instruction: str) -> Dict[str, Any]:
             ),
         }
 
-    return run_policy_impact_from_changes(changes, instruction=instruction)
+    return await run_policy_impact_from_changes(changes, instruction=instruction)

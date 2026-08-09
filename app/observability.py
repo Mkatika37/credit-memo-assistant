@@ -7,6 +7,7 @@ is real per-request instrumentation persisted to SQLite (app/db.py's
 request_metrics table), not a tracing/metrics platform.
 """
 
+import asyncio
 import functools
 import time
 from typing import Any, Callable, Dict, List, Optional
@@ -76,27 +77,45 @@ def record_llm_call(node_name: str, response: Any) -> Dict[str, Any]:
     return {"node": node_name, "estimated_cost_usd": cost, **usage}
 
 
+def _merge_stage_timing(state: dict, node_name: str, elapsed_ms: float, result: dict) -> dict:
+    timings = {k: list(v) for k, v in (state.get("stage_timings") or {}).items()}
+    timings.setdefault(node_name, []).append(elapsed_ms)
+    result = dict(result)
+    result["stage_timings"] = timings
+    return result
+
+
 def instrument_node(node_name: str) -> Callable:
     """
     Wraps a LangGraph node function to record its wall-clock duration into
     state["stage_timings"][node_name] (a list -- loop nodes like
     compute_metrics/triage/investigate can run more than once per request,
     so each pass appends rather than overwrites).
+
+    Phase 14 Part 8: the graph now mixes plain sync node functions
+    (deterministic, no I/O to wait on) with async ones (investigate,
+    gather_evidence, draft_memo -- the LLM calls). This wraps whichever kind
+    it's given with a matching sync-or-async wrapper, sharing the same
+    timing logic (_merge_stage_timing) either way, so app/agent.py doesn't
+    need to know or care which nodes are which.
     """
     def decorator(fn: Callable) -> Callable:
+        if asyncio.iscoroutinefunction(fn):
+            @functools.wraps(fn)
+            async def async_wrapper(state: dict) -> dict:
+                t0 = time.perf_counter()
+                result = await fn(state) or {}
+                elapsed_ms = round((time.perf_counter() - t0) * 1000, 2)
+                return _merge_stage_timing(state, node_name, elapsed_ms, result)
+            return async_wrapper
+
         @functools.wraps(fn)
-        def wrapper(state: dict) -> dict:
+        def sync_wrapper(state: dict) -> dict:
             t0 = time.perf_counter()
             result = fn(state) or {}
             elapsed_ms = round((time.perf_counter() - t0) * 1000, 2)
-
-            timings = {k: list(v) for k, v in (state.get("stage_timings") or {}).items()}
-            timings.setdefault(node_name, []).append(elapsed_ms)
-
-            result = dict(result)
-            result["stage_timings"] = timings
-            return result
-        return wrapper
+            return _merge_stage_timing(state, node_name, elapsed_ms, result)
+        return sync_wrapper
     return decorator
 
 

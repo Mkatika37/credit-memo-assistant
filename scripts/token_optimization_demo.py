@@ -10,6 +10,8 @@ estimate.
     python -m scripts.token_optimization_demo
 """
 
+import asyncio
+
 from app.agent import app_graph
 from app.llm import draft_memo
 from app.models import LoanApplication
@@ -70,7 +72,7 @@ def _legacy_facts(state: dict) -> dict:
     }
 
 
-def main() -> None:
+async def main() -> None:
     print("\n" + "=" * 100)
     print("PHASE 13 PART C -- prompt-trimming optimization: before vs after (real API token counts)")
     print("=" * 100)
@@ -79,7 +81,10 @@ def main() -> None:
 
     for case in CASES:
         loan = LoanApplication(**case["application"])
-        state = app_graph.invoke(_build_initial_state(loan))
+        # Phase 14 Part 8: the graph's LLM-calling nodes are async now, so
+        # this needs ainvoke() -- draft_memo() itself (below) stays sync,
+        # it's not part of the graph and has no reason to be async here.
+        state = await app_graph.ainvoke(_build_initial_state(loan))
 
         old_facts = _legacy_facts(state)
         new_facts = _build_memo_facts(state)
@@ -110,4 +115,4 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    asyncio.run(main())
