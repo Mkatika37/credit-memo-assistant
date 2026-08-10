@@ -28,77 +28,153 @@ This system doesn't remove the human from the decision — **a human always deci
 
 **The core design rule: deterministic math, agentic language.** Every financial calculation runs in plain Python; the LLM's only jobs are drafting memo prose from facts already computed and reasoning about *how* to investigate a case — never deciding what the numbers are. This isn't just a convention: the output guardrail independently re-derives every number a memo could legitimately contain and rejects the memo if one doesn't trace back to that set.
 
-```
-End-to-End Workflow
+### End-to-End Workflow
 
+```mermaid
 flowchart TB
-    %% =========================
-    %% User / API entry
-    %% =========================
-    U["Underwriter / Analyst"] --> UI["UI - Streamlit"]
-    UI --> API["API - FastAPI"]
-    API --> AUTH["API Key Authentication + Rate Limiting"]
-    AUTH --> INGUARD["Input Guardrails"]
-    INGUARD --> AGENT["Agent - LangGraph"]
 
-    %% =========================
-    %% Core LangGraph workflow
-    %% =========================
-    AGENT --> INGEST["1. ingest"]
-    INGEST --> METRICS["2. compute_metrics\nDeterministic Python: LTV + DTI"]
-    METRICS --> POLICY["3. retrieve_policy\nHybrid RAG: ChromaDB + BM25 + RRF"]
-    POLICY --> RISK["4. assess_risk\nRule-based risk score + tier"]
-    RISK --> TRIAGE{"5. triage"}
+    %% =====================================================
+    %% USER & APPLICATION ENTRY
+    %% =====================================================
 
-    %% Clean path
-    TRIAGE -->|"Clean / complete case"| DRAFT["8. draft_memo\nLLM writes only from computed facts + retrieved policy"]
+    USER["👤 Underwriter / Analyst"]
+    UI["Streamlit UI"]
+    API["FastAPI Service"]
+    AUTH["API Key Authentication<br/>Rate Limiting"]
+    INPUT["Input Guardrails"]
 
-    %% Investigation path
-    TRIAGE -->|"Missing fields or borderline risk score"| INVESTIGATE["6. investigate\nLLM reasoning only"]
-    INVESTIGATE -->|"Re-evaluate - bounded loop, max 2"| METRICS
+    USER --> UI
+    UI --> API
+    API --> AUTH
+    AUTH --> INPUT
 
-    %% Evidence path
-    TRIAGE -->|"Borderline / high LTV or DTI"| EVIDENCE["7. gather_evidence\nLLM selects relevant documents"]
-    EVIDENCE --> VERIFY["Python Evidence Cross-Check\nValidate discrepancies + recompute LTV / DTI when needed"]
+    %% =====================================================
+    %% LANGGRAPH AGENT
+    %% =====================================================
+
+    INPUT --> INGEST["1 · Ingest<br/>Load Loan Application"]
+
+    INGEST --> METRICS["2 · Compute Metrics<br/>Python · LTV · DTI"]
+
+    METRICS --> POLICY["3 · Retrieve Policy<br/>Hybrid RAG"]
+
+    POLICY --> RISK["4 · Assess Risk<br/>Risk Score · Risk Tier"]
+
+    RISK --> TRIAGE{"5 · Triage"}
+
+    %% =====================================================
+    %% CLEAN PATH
+    %% =====================================================
+
+    TRIAGE -->|"Clean & Complete"| DRAFT["8 · Draft Memo<br/>LLM Generates Grounded Prose"]
+
+    %% =====================================================
+    %% INVESTIGATION PATH
+    %% =====================================================
+
+    TRIAGE -->|"Missing Fields or<br/>Borderline Score"| INVESTIGATE["6 · Investigate<br/>LLM Reasoning"]
+
+    INVESTIGATE -->|"Re-evaluate<br/>Maximum 2 Loops"| METRICS
+
+    %% =====================================================
+    %% EVIDENCE PATH
+    %% =====================================================
+
+    TRIAGE -->|"Borderline / High<br/>LTV or DTI"| EVIDENCE["7 · Gather Evidence<br/>LLM Selects Relevant Documents"]
+
+    EVIDENCE --> VERIFY["Python Evidence Verification<br/>Compare Stated vs Verified Values<br/>Recompute LTV / DTI if Required"]
+
     VERIFY --> DRAFT
 
-    %% =========================
-    %% Output / persistence
-    %% =========================
-    DRAFT --> REVIEW["9. review_gate\nHIGH / CRITICAL or low confidence -> human review"]
-    REVIEW --> OUTGUARD["Output Guardrails\nValidate citations + reject ungrounded numbers"]
-    OUTGUARD --> SAVE["Persist Memo + Audit Trail + Request Metrics"]
-    SAVE --> RESPONSE["Return Memo + Risk + Evidence + Observability"]
-    RESPONSE --> HUMAN["Human Underwriter\nFinal lending decision"]
+    %% =====================================================
+    %% OUTPUT & HUMAN REVIEW
+    %% =====================================================
 
-    %% =========================
-    %% Supporting systems
-    %% =========================
-    POLICY -.-> RAG[("Policy Corpus\nChromaDB + BM25")]
-    INVESTIGATE -.-> LLM["Anthropic Claude / OpenAI"]
+    DRAFT --> REVIEW["9 · Review Gate<br/>Risk + Evidence Confidence"]
+
+    REVIEW --> OUTPUT["Output Guardrails<br/>Citation Validation<br/>Number Grounding"]
+
+    OUTPUT --> PERSIST["Persist Results<br/>Memo · Audit Trail · Metrics"]
+
+    PERSIST --> RESPONSE["FastAPI Response<br/>Memo · Risk · Evidence · Observability"]
+
+    RESPONSE --> HUMAN["👤 Human Underwriter<br/>Final Lending Decision"]
+
+    %% =====================================================
+    %% RAG SUPPORTING SERVICES
+    %% =====================================================
+
+    POLICY -.-> SEMANTIC["ChromaDB<br/>Semantic Search"]
+
+    POLICY -.-> LEXICAL["BM25<br/>Lexical Search"]
+
+    SEMANTIC -.-> FUSION["Reciprocal Rank Fusion<br/>RRF"]
+
+    LEXICAL -.-> FUSION
+
+    FUSION -.-> POLICY
+
+    %% =====================================================
+    %% LLM PROVIDERS
+    %% =====================================================
+
+    INVESTIGATE -.-> LLM["Anthropic Claude<br/>or OpenAI"]
+
     EVIDENCE -.-> LLM
+
     DRAFT -.-> LLM
-    EVIDENCE -.-> DOCS[("Evidence Documents\nIncome / Appraisal / Bank / Credit")]
-    SAVE -.-> DB[("SQLite locally / RDS PostgreSQL on AWS")]
 
-    %% =========================
-    %% Styling
-    %% =========================
-    classDef user fill:#EAF7F1,stroke:#2C9B68,color:#173B57,stroke-width:1.5px;
-    classDef api fill:#E8F8F8,stroke:#13A8A8,color:#173B57,stroke-width:1.5px;
-    classDef deterministic fill:#EAF4FF,stroke:#2C78C4,color:#173B57,stroke-width:1.5px;
-    classDef agent fill:#F2EEFF,stroke:#7257C7,color:#173B57,stroke-width:1.5px;
-    classDef decision fill:#FFF2E7,stroke:#E67E22,color:#173B57,stroke-width:1.8px;
-    classDef safety fill:#FDEEEE,stroke:#D9534F,color:#173B57,stroke-width:1.5px;
-    classDef data fill:#F7F9FB,stroke:#64727D,color:#173B57,stroke-width:1.2px;
+    %% =====================================================
+    %% EVIDENCE SOURCES
+    %% =====================================================
 
-    class U,UI,HUMAN user;
-    class API,AUTH api;
-    class INGEST,METRICS,POLICY,RISK,VERIFY,REVIEW,SAVE,RESPONSE deterministic;
-    class AGENT,INVESTIGATE,EVIDENCE,DRAFT agent;
+    EVIDENCE -.-> DOCS["Supporting Documents<br/>Income Verification<br/>Appraisal<br/>Bank Summary<br/>Credit Summary"]
+
+    %% =====================================================
+    %% DATABASE
+    %% =====================================================
+
+    PERSIST -.-> DB["Persistence Layer<br/>SQLite · Local<br/>PostgreSQL · AWS RDS"]
+
+    %% =====================================================
+    %% OBSERVABILITY
+    %% =====================================================
+
+    METRICS -.-> OBS["Observability<br/>Node Latency · Tokens · Cost"]
+    POLICY -.-> OBS
+    RISK -.-> OBS
+    INVESTIGATE -.-> OBS
+    EVIDENCE -.-> OBS
+    DRAFT -.-> OBS
+
+    %% =====================================================
+    %% STYLES
+    %% =====================================================
+
+    classDef user fill:#E8F5E9,stroke:#2E7D32,stroke-width:2px,color:#1B1B1B;
+    classDef interface fill:#E3F2FD,stroke:#1565C0,stroke-width:2px,color:#1B1B1B;
+    classDef security fill:#FDECEC,stroke:#C62828,stroke-width:2px,color:#1B1B1B;
+    classDef deterministic fill:#EAF2FF,stroke:#2962A3,stroke-width:2px,color:#1B1B1B;
+    classDef agent fill:#F1EBFF,stroke:#6546B5,stroke-width:2px,color:#1B1B1B;
+    classDef decision fill:#FFF3E0,stroke:#EF6C00,stroke-width:2px,color:#1B1B1B;
+    classDef support fill:#F5F5F5,stroke:#616161,stroke-width:1.5px,color:#1B1B1B;
+    classDef output fill:#E0F2F1,stroke:#00897B,stroke-width:2px,color:#1B1B1B;
+
+    class USER,HUMAN user;
+
+    class UI,API,RESPONSE interface;
+
+    class AUTH,INPUT,OUTPUT security;
+
+    class INGEST,METRICS,POLICY,RISK,VERIFY,REVIEW deterministic;
+
+    class INVESTIGATE,EVIDENCE,DRAFT agent;
+
     class TRIAGE decision;
-    class INGUARD,OUTGUARD safety;
-    class RAG,DOCS,DB,LLM data;
+
+    class SEMANTIC,LEXICAL,FUSION,LLM,DOCS,DB,OBS support;
+
+    class PERSIST output;
 ```
 
 A **triage** node inspects each case and decides the path — this is what makes it a genuine agent, not just a linear LLM workflow:
