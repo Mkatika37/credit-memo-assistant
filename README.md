@@ -103,8 +103,7 @@ UI (Streamlit)  →  API (FastAPI)  →  Agent (LangGraph)
 
 Three additions that push this from "demo that works" toward "system you
 could actually operate" — real, working versions of the concerns that
-matter most, not a full enterprise platform. See
-`credit-memo-docs/PHASE13_PRODUCTION_HARDENING.md` for the original scope.
+matter most, not a full enterprise platform.
 
 **Evaluation** — `eval/`, run with `python -m eval.run`. A 20-case golden
 dataset (clean, borderline-score, missing-field, and real HMDA
@@ -150,7 +149,6 @@ citations the guardrails and eval both check.
 
 Where Phase 13 made this a system you could operate, Phase 14 makes it one
 you could put in front of real requests and real reviewers. See
-`credit-memo-docs/PHASE14_HARDENING.md` for the original scope, and
 `docs/governance/` for the write-ups below.
 
 **Guardrail parity** — `POST /policy-impact` now runs the same input/output

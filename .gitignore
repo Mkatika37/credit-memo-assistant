@@ -32,3 +32,15 @@ infra/**/*.tfplan
 infra/**/crash.log
 infra/**/override.tf
 infra/**/override.tf.json
+infra/backend.hcl
+
+# Local logs and databases (never part of the deliverable)
+*.log
+*.db
+risk.db
+
+# Internal planning/prompt docs and generated reports (kept locally, not published)
+docs/*.pdf
+docs/report_build/
+credit-memo-docs/
+PHASE10_EVIDENCE.md

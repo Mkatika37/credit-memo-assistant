@@ -1,13 +1,12 @@
 terraform {
-  # Values here must be literal -- backend blocks can't reference variables.
-  # Created once by infra/bootstrap/ (see that module's outputs for the
-  # exact names). If you re-run bootstrap with a different project_name or
-  # account, update this block to match.
+  # Values here must be literal -- backend blocks can't reference variables
+  # at all (backend config is resolved before anything else in Terraform
+  # loads). bucket/dynamodb_table are account-specific, so they're supplied
+  # separately at `terraform init` time via -backend-config, not hardcoded
+  # here -- see backend.hcl.example.
   backend "s3" {
-    bucket         = "credit-memo-assistant-tfstate-322960458535"
-    key            = "credit-memo-assistant/terraform.tfstate"
-    region         = "us-east-1"
-    dynamodb_table = "credit-memo-assistant-tfstate-lock"
-    encrypt        = true
+    key     = "credit-memo-assistant/terraform.tfstate"
+    region  = "us-east-1"
+    encrypt = true
   }
 }

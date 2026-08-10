@@ -1,0 +1,8 @@
+# Copy this file to backend.hcl (gitignored) and fill in your own values --
+# both created once by infra/bootstrap/ (see that module's outputs).
+#
+#   cp infra/backend.hcl.example infra/backend.hcl
+#   terraform -chdir=infra init -backend-config=backend.hcl
+
+bucket         = "credit-memo-assistant-tfstate-<YOUR_AWS_ACCOUNT_ID>"
+dynamodb_table = "credit-memo-assistant-tfstate-lock"
