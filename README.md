@@ -108,7 +108,7 @@ docker run --rm -p 8000:8000 --env-file .env credit-memo-assistant
 
 The container serves the FastAPI backend only; run the Streamlit UI locally against it (set `API_URL=http://localhost:8000`) if you want the demo surface too. The SQLite audit trail (`data/credit_memo.db`) lives inside the container's filesystem, so it resets on `docker rm`; mount a volume (`-v $(pwd)/data:/app/data`) if you want it to survive restarts.
 
-### AWS (optional)
+### AWS 
 
 The full stack — VPC, ECS Fargate, RDS Postgres, ALB, Secrets Manager — deploys via Terraform in [`infra/`](infra/):
 
@@ -120,7 +120,7 @@ terraform init -backend-config=backend.hcl && terraform apply
 
 Designed to be stood up for a demo and torn down (`terraform destroy`) to avoid ongoing cost.
 
-## The honest scope
+## The scope
 
 **What it does:**
 - Ingests a mortgage loan application.
