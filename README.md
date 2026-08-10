@@ -29,13 +29,76 @@ This system doesn't remove the human from the decision — **a human always deci
 **The core design rule: deterministic math, agentic language.** Every financial calculation runs in plain Python; the LLM's only jobs are drafting memo prose from facts already computed and reasoning about *how* to investigate a case — never deciding what the numbers are. This isn't just a convention: the output guardrail independently re-derives every number a memo could legitimately contain and rejects the memo if one doesn't trace back to that set.
 
 ```
-UI (Streamlit)  →  API (FastAPI)  →  Agent (LangGraph)
-                                        │
-                    ingest → compute_metrics → retrieve_policy → assess_risk
-                                        │
-                                     triage ⇄ investigate   (bounded loop, max 2)
-                                        │
-                                   draft_memo → review_gate
+End-to-End Workflow
+
+flowchart TB
+    %% =========================
+    %% User / API entry
+    %% =========================
+    U["Underwriter / Analyst"] --> UI["UI - Streamlit"]
+    UI --> API["API - FastAPI"]
+    API --> AUTH["API Key Authentication + Rate Limiting"]
+    AUTH --> INGUARD["Input Guardrails"]
+    INGUARD --> AGENT["Agent - LangGraph"]
+
+    %% =========================
+    %% Core LangGraph workflow
+    %% =========================
+    AGENT --> INGEST["1. ingest"]
+    INGEST --> METRICS["2. compute_metrics\nDeterministic Python: LTV + DTI"]
+    METRICS --> POLICY["3. retrieve_policy\nHybrid RAG: ChromaDB + BM25 + RRF"]
+    POLICY --> RISK["4. assess_risk\nRule-based risk score + tier"]
+    RISK --> TRIAGE{"5. triage"}
+
+    %% Clean path
+    TRIAGE -->|"Clean / complete case"| DRAFT["8. draft_memo\nLLM writes only from computed facts + retrieved policy"]
+
+    %% Investigation path
+    TRIAGE -->|"Missing fields or borderline risk score"| INVESTIGATE["6. investigate\nLLM reasoning only"]
+    INVESTIGATE -->|"Re-evaluate - bounded loop, max 2"| METRICS
+
+    %% Evidence path
+    TRIAGE -->|"Borderline / high LTV or DTI"| EVIDENCE["7. gather_evidence\nLLM selects relevant documents"]
+    EVIDENCE --> VERIFY["Python Evidence Cross-Check\nValidate discrepancies + recompute LTV / DTI when needed"]
+    VERIFY --> DRAFT
+
+    %% =========================
+    %% Output / persistence
+    %% =========================
+    DRAFT --> REVIEW["9. review_gate\nHIGH / CRITICAL or low confidence -> human review"]
+    REVIEW --> OUTGUARD["Output Guardrails\nValidate citations + reject ungrounded numbers"]
+    OUTGUARD --> SAVE["Persist Memo + Audit Trail + Request Metrics"]
+    SAVE --> RESPONSE["Return Memo + Risk + Evidence + Observability"]
+    RESPONSE --> HUMAN["Human Underwriter\nFinal lending decision"]
+
+    %% =========================
+    %% Supporting systems
+    %% =========================
+    POLICY -.-> RAG[("Policy Corpus\nChromaDB + BM25")]
+    INVESTIGATE -.-> LLM["Anthropic Claude / OpenAI"]
+    EVIDENCE -.-> LLM
+    DRAFT -.-> LLM
+    EVIDENCE -.-> DOCS[("Evidence Documents\nIncome / Appraisal / Bank / Credit")]
+    SAVE -.-> DB[("SQLite locally / RDS PostgreSQL on AWS")]
+
+    %% =========================
+    %% Styling
+    %% =========================
+    classDef user fill:#EAF7F1,stroke:#2C9B68,color:#173B57,stroke-width:1.5px;
+    classDef api fill:#E8F8F8,stroke:#13A8A8,color:#173B57,stroke-width:1.5px;
+    classDef deterministic fill:#EAF4FF,stroke:#2C78C4,color:#173B57,stroke-width:1.5px;
+    classDef agent fill:#F2EEFF,stroke:#7257C7,color:#173B57,stroke-width:1.5px;
+    classDef decision fill:#FFF2E7,stroke:#E67E22,color:#173B57,stroke-width:1.8px;
+    classDef safety fill:#FDEEEE,stroke:#D9534F,color:#173B57,stroke-width:1.5px;
+    classDef data fill:#F7F9FB,stroke:#64727D,color:#173B57,stroke-width:1.2px;
+
+    class U,UI,HUMAN user;
+    class API,AUTH api;
+    class INGEST,METRICS,POLICY,RISK,VERIFY,REVIEW,SAVE,RESPONSE deterministic;
+    class AGENT,INVESTIGATE,EVIDENCE,DRAFT agent;
+    class TRIAGE decision;
+    class INGUARD,OUTGUARD safety;
+    class RAG,DOCS,DB,LLM data;
 ```
 
 A **triage** node inspects each case and decides the path — this is what makes it a genuine agent, not just a linear LLM workflow:
