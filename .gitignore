@@ -20,8 +20,9 @@ venv/
 # Environment variables
 .env
 
-# Local Claude Code settings
+# Local IDE / tooling settings
 .claude/settings.local.json
+CLAUDE.md
 
 # Terraform
 infra/**/.terraform/
