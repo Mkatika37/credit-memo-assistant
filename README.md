@@ -2,31 +2,40 @@
 
 **An agentic AI system that drafts mortgage credit memos — computed deterministically, written by an LLM, always reviewed by a human.**
 
-An analyst submits a loan application; the system computes credit metrics, checks them against lending policy, assesses risk, and drafts a credit memo for a human underwriter to review. It turns roughly an hour of manual memo assembly into a policy-grounded draft in seconds — without ever letting the model touch a number.
-
 `89/89 tests passing` · `100% eval score` (20-case golden set) · `NIST AI RMF-aligned governance` · deployable to AWS via Terraform (`infra/`)
 
-## The problem
+## What it does
 
 Assembling a credit memo by hand is slow and repetitive in a way that invites error under time pressure: pull the application, compute LTV/DTI correctly, check both against internal policy, find the specific policy sections that justify the call, write it up, and flag anything risky for senior review. Doing that for every application is where an underwriter's day disappears — and it's exactly the kind of precision-critical, repetitive task where a rushed human is more likely to miscite a policy or mis-transcribe a ratio than an independently-checked, deterministic calculation is.
 
-This system doesn't remove the human from the decision — **a human always decides.** It removes the manual assembly: the ratios are computed once, correctly; the relevant policy is retrieved automatically instead of recalled from memory; the memo is drafted from those facts instead of typed from scratch; and every claim is tied to a citation an output guardrail has already verified exists.
+This system automates that assembly, not the decision. Given a loan application, it computes the ratios once and correctly, retrieves the relevant lending policy instead of relying on memory, and has an LLM draft the memo from those already-computed facts — never the other way around.
+
+**The core design rule: deterministic math, agentic language.** Every financial calculation runs in plain, unit-tested Python; the LLM's only jobs are drafting memo prose from facts already computed and reasoning about *how* to investigate a case — never deciding what the numbers are. This isn't just a convention: the output guardrail independently re-derives every number a memo could legitimately contain and rejects the memo if one doesn't trace back to that set.
 
 ## Key features
 
-- **Deterministic credit analysis** — LTV, DTI, and a rule-based, explainable risk score/tier computed in plain, unit-tested Python. The LLM never computes or alters a number.
-- **Real agentic behavior, not just an LLM wrapper** — a triage node routes each case: clean applications draft immediately; borderline or incomplete ones enter a bounded LLM-reasoning loop (capped at 2 passes, never spins); borderline/high-risk cases trigger LLM-directed evidence gathering against supporting documents.
-- **Policy-grounded, cited drafting** — hybrid semantic + lexical retrieval (ChromaDB + BM25, fused by Reciprocal Rank Fusion) over a real lending-policy corpus; every citation is traceable to the exact policy chunk that grounded it.
-- **Guardrails that actually reject bad output** — input guardrails block malformed data, protected-characteristic fields, and prompt injection before the agent ever runs; output guardrails independently re-derive every number a memo is allowed to contain and reject hallucinated citations or ungrounded figures outright.
-- **Multi-document evidence gathering** — for borderline LTV/DTI cases, the LLM decides which supporting documents to pull; the stated-vs-verified comparison and any recomputed ratio are pure Python.
-- **Policy-impact simulation** — re-score an entire loan portfolio against a proposed policy-threshold change before adopting it, deterministically, from either a UI slider or a plain-English instruction.
-- **Production hardening** — rate limiting, API-key auth, non-root containers, pinned + CVE-checked dependencies, per-request observability (latency/tokens/cost).
-- **NIST AI RMF-aligned governance** — a model card, a risk register, and a fairness test that proves (with real code execution, not assertion) that protected characteristics have no path to influence a score, tier, or memo. See [`docs/governance/`](docs/governance/).
-- **Infrastructure as code** — the full stack (VPC, ECS Fargate, RDS, ALB, Secrets Manager) deploys to AWS via Terraform. See [`infra/`](infra/).
+**Agentic workflow (LangGraph)** — a `triage` node inspects each case and routes it down a genuinely different path, not a linear script:
+- Clean, complete, non-borderline → straight to drafting.
+- Missing a required field, or a risk score within ±0.05 of a tier boundary → `investigate`, where the LLM reasons about the gap and the case is re-triaged with that context (capped at 2 passes, never spins).
+- Borderline/high LTV or DTI → `gather_evidence`, where the LLM decides which supporting documents this case needs.
+
+**Policy-grounded, cited drafting (RAG)** — hybrid semantic + lexical retrieval (ChromaDB + BM25, fused by Reciprocal Rank Fusion) over a real lending-policy corpus; every citation is traceable to the exact policy chunk that grounded it, including a content hash for provenance.
+
+**Multi-document evidence gathering** — for borderline LTV/DTI cases, the LLM decides which supporting documents to pull; the stated-vs-verified comparison and any recomputed ratio are pure Python, never an LLM judgment call.
+
+**Policy-impact analysis** — re-score an entire loan portfolio against a proposed policy-threshold change before adopting it, deterministically, from either a UI slider or a plain-English instruction.
+
+**Guardrails that actually reject bad output** — input guardrails block malformed data, protected-characteristic fields, and prompt injection before the agent ever runs; an output guardrail independently re-derives every number a memo is allowed to contain and rejects hallucinated citations or ungrounded figures outright.
+
+**Evaluation suite** — a 20-case golden dataset scores metric correctness, policy-retrieval hit rate, citation validity, and review-flag/investigation/discrepancy-handling correctness against known ground truth on every run (`python -m eval.run`).
+
+**Observability** — per-node timing and LLM token/cost tracking on every request, surfaced via `GET /metrics`.
+
+**Streamlit console** — a multipage demo UI (new assessment, portfolio view, policy-impact simulator) that only calls the API and renders the response; it contains no credit logic of its own.
 
 ## Architecture
 
-**The core design rule: deterministic math, agentic language.** Every financial calculation runs in plain Python; the LLM's only jobs are drafting memo prose from facts already computed and reasoning about *how* to investigate a case — never deciding what the numbers are. This isn't just a convention: the output guardrail independently re-derives every number a memo could legitimately contain and rejects the memo if one doesn't trace back to that set.
+`UI (Streamlit) → API (FastAPI) → Agent (LangGraph) → RAG / tools / data`
 
 ### End-to-End Workflow
 
@@ -177,11 +186,7 @@ flowchart TB
     class PERSIST output;
 ```
 
-A **triage** node inspects each case and decides the path — this is what makes it a genuine agent, not just a linear LLM workflow:
-
-- **Clean, complete, non-borderline** → straight to `draft_memo`.
-- **Missing a required field, or a risk score within ±0.05 of a tier boundary** → routed to `investigate`, where the LLM reasons about the gap and the case is re-triaged with that context.
-- **Borderline/high LTV or DTI** → routed to `gather_evidence`, where the LLM decides which supporting documents this case needs.
+The deterministic/agentic boundary runs right through the middle of that graph: `compute_metrics`, `retrieve_policy`, and `assess_risk` are pure, unit-tested Python with no LLM involvement — the same application always produces the same LTV, DTI, risk score, and tier. Only `investigate` (reasoning about a gap), `gather_evidence` (choosing which documents to pull), and `draft_memo` (writing prose from already-computed facts) ever call an LLM, and each is bounded — the investigation loop hard-caps at 2 passes, and every number the drafted memo contains is checked against the deterministic facts afterward, not just requested nicely in the prompt.
 
 Three applications — clean, borderline, and missing-a-field — take genuinely different paths through the graph and log a different `loop_count`. See [`tests/test_agent.py`](tests/test_agent.py).
 
@@ -192,6 +197,7 @@ Three applications — clean, borderline, and missing-a-field — take genuinely
 | [`app/tools.py`](app/tools.py) | The same operations exposed as governed MCP tools via FastMCP. |
 | [`app/llm.py`](app/llm.py) | Provider-configurable LLM client (Anthropic or OpenAI). The only module that calls an LLM. |
 | [`app/nodes.py`](app/nodes.py) / [`app/agent.py`](app/agent.py) | The LangGraph nodes and the graph itself, including the triage/investigate loop. |
+| [`app/policy_impact.py`](app/policy_impact.py) | The policy-diff engine — deterministic re-scoring under a proposed threshold change. |
 | [`app/db.py`](app/db.py) | Audit trail, scored portfolio, and observability metrics — SQLite locally, RDS Postgres in AWS. |
 | [`app/guardrails.py`](app/guardrails.py) | Input/output guardrails — grounding, citation validity, protected-content screening. |
 | [`app/observability.py`](app/observability.py) | Per-node timing, LLM token/cost tracking. |
@@ -218,6 +224,22 @@ Three applications — clean, borderline, and missing-a-field — take genuinely
 | Container | Docker, non-root user | Standard container-hardening baseline |
 | Cloud (optional) | AWS ECS Fargate, RDS, ECR, Secrets Manager, ALB — via Terraform | Infrastructure as code, reproducible, torn down when not demoing |
 
+## What it does NOT do
+
+- **Make the final lending decision.** A human always decides. The agent graph has no "approve" action anywhere in it — `review_gate` only ever sets a `needs_review` flag.
+- **Predict default probability with a trained ML model.** That requires proprietary outcome-labeled data this project doesn't have; risk scoring here is **rule-based and explainable** (fixed LTV/DTI/rate weight bands), not predictive.
+- **Use protected demographic attributes to influence a credit decision.** Enforced at three independent layers — the application schema declares no such field, the scoring functions take no demographic parameter, and a dedicated fairness test proves it end-to-end with real executions, not assumptions.
+- **Use real underwriting documents for its evidence-gathering demo.** Loan applications come from a real 3,000-row HMDA (Home Mortgage Disclosure Act) sample; the supporting documents (income verification, appraisals, credit/bank summaries) are synthetic, fixed-seed generated, with deliberate discrepancies for a subset of cases.
+
+Every HIGH or CRITICAL risk tier is flagged (`needs_review: true`) and the UI shows a visible "flagged for human underwriter review" banner. The memo is always a *draft for review*, never a decision.
+
+## Security & governance
+
+- **Guardrails, not just prompting.** Input guardrails reject malformed data, protected-characteristic fields, and prompt-injection attempts before the agent runs. The output guardrail independently re-derives every number a memo is allowed to contain and rejects hallucinated citations or ungrounded figures outright — checked in code after the fact, not only asked for in the system prompt.
+- **Auth & rate limiting.** `POST /memo` and `POST /policy-impact` require an `X-API-Key` header (constant-time comparison, fails closed if unconfigured), with per-IP rate limits on top.
+- **Container hardening.** Non-root Docker user; internal exceptions are logged server-side and returned to the client as a generic message plus a `request_id`, never a raw stack trace.
+- **NIST AI RMF-aligned governance docs**, in [`docs/governance/`](docs/governance/): a model card (intended use, out-of-scope uses, known limitations), a risk register (ten identified risks with honest likelihood/impact), and a fairness test that proves — with real code execution, not assertion — that protected characteristics have no path to influence a score, tier, or memo (`python -m eval.fairness`).
+
 ## Running it
 
 ### Locally
@@ -236,7 +258,12 @@ streamlit run frontend/app.py            # UI on http://localhost:8501 (needs th
 pytest tests/
 ```
 
-Covers deterministic metrics (all tier boundaries + missing-value cases), RAG retrieval, the agentic triage/investigate/loop behavior (three genuinely-diverging paths), the full API surface, and the guardrails layer. Run `python -m eval.run` separately for the scored agent-quality report — an evaluation harness against known-correct outcomes, not a pass/fail unit test. Run `python -m eval.fairness` for the fairness test.
+Covers deterministic metrics (all tier boundaries + missing-value cases), RAG retrieval, the agentic triage/investigate/loop behavior (three genuinely-diverging paths), the full API surface, and the guardrails layer — with real, non-mocked LLM/embedding/DB calls throughout, so an occasional rerun of an LLM-backed test can be expected.
+
+```bash
+python -m eval.run        # scored agent-quality report against known-correct outcomes
+python -m eval.fairness   # the fairness test
+```
 
 ### Docker
 
@@ -247,9 +274,9 @@ docker run --rm -p 8000:8000 --env-file .env credit-memo-assistant
 
 The container serves the FastAPI backend only; run the Streamlit UI locally against it (set `API_URL=http://localhost:8000`) if you want the demo surface too. The SQLite audit trail (`data/credit_memo.db`) lives inside the container's filesystem, so it resets on `docker rm`; mount a volume (`-v $(pwd)/data:/app/data`) if you want it to survive restarts.
 
-### AWS 
+## Deployment
 
-The full stack — VPC, ECS Fargate, RDS Postgres, ALB, Secrets Manager — deploys via Terraform in [`infra/`](infra/):
+The full stack — VPC, ECS Fargate, RDS Postgres, ALB, Secrets Manager — deploys to AWS via Terraform in [`infra/`](infra/), and is designed to be stood up for a demo and torn down (`terraform destroy`) rather than left running:
 
 ```bash
 cd infra/bootstrap && terraform init && terraform apply   # one-time: S3 state backend
@@ -257,21 +284,4 @@ cd .. && cp backend.hcl.example backend.hcl                # fill in your AWS ac
 terraform init -backend-config=backend.hcl && terraform apply
 ```
 
-Designed to be stood up for a demo and torn down (`terraform destroy`) to avoid ongoing cost.
-
-## The scope
-
-**What it does:**
-- Ingests a mortgage loan application.
-- Computes LTV, DTI, and a rule-based, explainable risk score/tier.
-- Retrieves relevant lending policy via hybrid RAG (semantic + lexical search over `data/policies/`).
-- Drafts a credit memo grounded in the computed facts and retrieved policy, with every claim tied to a cited, verified policy ID.
-- Routes HIGH/CRITICAL applications — and anything it can't resolve — to human review.
-
-**What it does NOT do (and never claims to):**
-- Make the final lending decision. **A human always decides.** The agent graph has no "approve" action anywhere in it.
-- Predict default probability with a trained ML model. That requires proprietary outcome-labeled data this project doesn't have; risk scoring here is **rule-based and explainable**, not predictive.
-- Use protected demographic attributes to influence a credit decision — enforced at three independent layers and proven by a dedicated fairness test (`docs/governance/FAIRNESS_TEST.md`).
-- Use real underwriting documents for its evidence-gathering demo — the supporting documents are synthetic, fixed-seed generated, with deliberate discrepancies for a subset of cases.
-
-Every HIGH or CRITICAL risk tier is flagged (`needs_review: true`) and the UI shows a visible "flagged for human underwriter review" banner. The memo is always a *draft for review*, never a decision.
+`app/db.py` switches from SQLite to RDS Postgres purely based on whether `DATABASE_URL` is set — one codebase, no environment-specific code paths.
