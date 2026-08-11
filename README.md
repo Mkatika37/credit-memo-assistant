@@ -39,151 +39,39 @@ This system automates that assembly, not the decision. Given a loan application,
 
 ### End-to-End Workflow
 
-```mermaid
-flowchart TB
-
-    %% =====================================================
-    %% USER & APPLICATION ENTRY
-    %% =====================================================
-
-    USER["👤 Underwriter / Analyst"]
-    UI["Streamlit UI"]
-    API["FastAPI Service"]
-    AUTH["API Key Authentication<br/>Rate Limiting"]
-    INPUT["Input Guardrails"]
-
-    USER --> UI
-    UI --> API
-    API --> AUTH
-    AUTH --> INPUT
-
-    %% =====================================================
-    %% LANGGRAPH AGENT
-    %% =====================================================
-
-    INPUT --> INGEST["1 · Ingest<br/>Load Loan Application"]
-
-    INGEST --> METRICS["2 · Compute Metrics<br/>Python · LTV · DTI"]
-
-    METRICS --> POLICY["3 · Retrieve Policy<br/>Hybrid RAG"]
-
-    POLICY --> RISK["4 · Assess Risk<br/>Risk Score · Risk Tier"]
-
-    RISK --> TRIAGE{"5 · Triage"}
-
-    %% =====================================================
-    %% CLEAN PATH
-    %% =====================================================
-
-    TRIAGE -->|"Clean & Complete"| DRAFT["8 · Draft Memo<br/>LLM Generates Grounded Prose"]
-
-    %% =====================================================
-    %% INVESTIGATION PATH
-    %% =====================================================
-
-    TRIAGE -->|"Missing Fields or<br/>Borderline Score"| INVESTIGATE["6 · Investigate<br/>LLM Reasoning"]
-
-    INVESTIGATE -->|"Re-evaluate<br/>Maximum 2 Loops"| METRICS
-
-    %% =====================================================
-    %% EVIDENCE PATH
-    %% =====================================================
-
-    TRIAGE -->|"Borderline / High<br/>LTV or DTI"| EVIDENCE["7 · Gather Evidence<br/>LLM Selects Relevant Documents"]
-
-    EVIDENCE --> VERIFY["Python Evidence Verification<br/>Compare Stated vs Verified Values<br/>Recompute LTV / DTI if Required"]
-
-    VERIFY --> DRAFT
-
-    %% =====================================================
-    %% OUTPUT & HUMAN REVIEW
-    %% =====================================================
-
-    DRAFT --> REVIEW["9 · Review Gate<br/>Risk + Evidence Confidence"]
-
-    REVIEW --> OUTPUT["Output Guardrails<br/>Citation Validation<br/>Number Grounding"]
-
-    OUTPUT --> PERSIST["Persist Results<br/>Memo · Audit Trail · Metrics"]
-
-    PERSIST --> RESPONSE["FastAPI Response<br/>Memo · Risk · Evidence · Observability"]
-
-    RESPONSE --> HUMAN["👤 Human Underwriter<br/>Final Lending Decision"]
-
-    %% =====================================================
-    %% RAG SUPPORTING SERVICES
-    %% =====================================================
-
-    POLICY -.-> SEMANTIC["ChromaDB<br/>Semantic Search"]
-
-    POLICY -.-> LEXICAL["BM25<br/>Lexical Search"]
-
-    SEMANTIC -.-> FUSION["Reciprocal Rank Fusion<br/>RRF"]
-
-    LEXICAL -.-> FUSION
-
-    FUSION -.-> POLICY
-
-    %% =====================================================
-    %% LLM PROVIDERS
-    %% =====================================================
-
-    INVESTIGATE -.-> LLM["Anthropic Claude<br/>or OpenAI"]
-
-    EVIDENCE -.-> LLM
-
-    DRAFT -.-> LLM
-
-    %% =====================================================
-    %% EVIDENCE SOURCES
-    %% =====================================================
-
-    EVIDENCE -.-> DOCS["Supporting Documents<br/>Income Verification<br/>Appraisal<br/>Bank Summary<br/>Credit Summary"]
-
-    %% =====================================================
-    %% DATABASE
-    %% =====================================================
-
-    PERSIST -.-> DB["Persistence Layer<br/>SQLite · Local<br/>PostgreSQL · AWS RDS"]
-
-    %% =====================================================
-    %% OBSERVABILITY
-    %% =====================================================
-
-    METRICS -.-> OBS["Observability<br/>Node Latency · Tokens · Cost"]
-    POLICY -.-> OBS
-    RISK -.-> OBS
-    INVESTIGATE -.-> OBS
-    EVIDENCE -.-> OBS
-    DRAFT -.-> OBS
-
-    %% =====================================================
-    %% STYLES
-    %% =====================================================
-
-    classDef user fill:#E8F5E9,stroke:#2E7D32,stroke-width:2px,color:#1B1B1B;
-    classDef interface fill:#E3F2FD,stroke:#1565C0,stroke-width:2px,color:#1B1B1B;
-    classDef security fill:#FDECEC,stroke:#C62828,stroke-width:2px,color:#1B1B1B;
-    classDef deterministic fill:#EAF2FF,stroke:#2962A3,stroke-width:2px,color:#1B1B1B;
-    classDef agent fill:#F1EBFF,stroke:#6546B5,stroke-width:2px,color:#1B1B1B;
-    classDef decision fill:#FFF3E0,stroke:#EF6C00,stroke-width:2px,color:#1B1B1B;
-    classDef support fill:#F5F5F5,stroke:#616161,stroke-width:1.5px,color:#1B1B1B;
-    classDef output fill:#E0F2F1,stroke:#00897B,stroke-width:2px,color:#1B1B1B;
-
-    class USER,HUMAN user;
-
-    class UI,API,RESPONSE interface;
-
-    class AUTH,INPUT,OUTPUT security;
-
-    class INGEST,METRICS,POLICY,RISK,VERIFY,REVIEW deterministic;
-
-    class INVESTIGATE,EVIDENCE,DRAFT agent;
-
-    class TRIAGE decision;
-
-    class SEMANTIC,LEXICAL,FUSION,LLM,DOCS,DB,OBS support;
-
-    class PERSIST output;
+```
+Underwriter ──▶ Streamlit UI ──▶ FastAPI (API key + rate limit) ──▶ Input Guardrails
+                                                                            │
+                                                                            ▼
+                 ingest ──▶ compute_metrics ──▶ retrieve_policy ──▶ assess_risk ──▶ triage
+                              (LTV · DTI)       (hybrid RAG: ChromaDB          │
+                                                  + BM25, fused by RRF)        │
+                    ┌───────────────────────────────┼───────────────────────────────┐
+                    │                                │                               │
+             clean & complete                 missing field /                borderline / high
+                    │                       borderline score (≤2 loops)         LTV or DTI
+                    │                                │                               │
+                    │                          investigate                    gather_evidence
+                    │                        (LLM reasons about               (LLM picks docs,
+                    │                         the gap, loops back              Python verifies
+                    │                         to compute_metrics)              stated vs actual)
+                    │                                                                │
+                    └────────────────────────────────┬───────────────────────────────┘
+                                                       ▼
+                                    draft_memo (LLM drafts prose from computed
+                                       facts only — Anthropic Claude or OpenAI)
+                                                       │
+                                                       ▼
+                                                 review_gate
+                                                       │
+                                                       ▼
+                              Output Guardrails (citation validity + number grounding)
+                                                       │
+                                                       ▼
+                        Persist (SQLite / RDS audit trail, per-node observability)
+                                                       │
+                                                       ▼
+                             API response ──▶ Human Underwriter — final lending decision
 ```
 
 The deterministic/agentic boundary runs right through the middle of that graph: `compute_metrics`, `retrieve_policy`, and `assess_risk` are pure, unit-tested Python with no LLM involvement — the same application always produces the same LTV, DTI, risk score, and tier. Only `investigate` (reasoning about a gap), `gather_evidence` (choosing which documents to pull), and `draft_memo` (writing prose from already-computed facts) ever call an LLM, and each is bounded — the investigation loop hard-caps at 2 passes, and every number the drafted memo contains is checked against the deterministic facts afterward, not just requested nicely in the prompt.
