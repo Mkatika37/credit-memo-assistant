@@ -21,8 +21,6 @@ venv/
 .env
 
 # Local IDE / tooling settings
-.claude/settings.local.json
-CLAUDE.md
 
 # Terraform
 infra/**/.terraform/
